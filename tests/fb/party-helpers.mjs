@@ -18,10 +18,14 @@ export async function setup() {
   const srv = await serve({ "/config.js": config });
   const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const errors = [];
-  async function page() {   // each page gets its own context = its own anonymous sign-in
-    const ctx = await browser.newContext();
+  // Each new context = its own phone (own sign-in + storage). Pass a context to open another tab on the same device.
+  async function page(ctx) {
+    if (!ctx) { ctx = await browser.newContext(); await routes(ctx); }
     const p = await ctx.newPage();
     p.on("pageerror", e => errors.push(e.message));
+    return p;
+  }
+  async function routes(p) {
     await mockItunes(p, srv.url, TRACKS);
     await p.route(/www\.gstatic\.com\/firebasejs\/[\d.]+\/(.+\.js)/, r => {
       const f = path.join(root, "node_modules/firebase", r.request().url().split("/").pop());
@@ -29,7 +33,6 @@ export async function setup() {
     });
     await p.route(/cdn\.jsdelivr\.net\/npm\/qrcode-generator@1\.4\.4\/qrcode\.js/, r =>
       r.fulfill({ contentType: "text/javascript", body: fs.readFileSync(path.join(root, "node_modules/qrcode-generator/qrcode.js")) }));
-    return p;
   }
   return { url: srv.url, page, errors, close: async () => { await browser.close(); srv.close(); } };
 }
@@ -46,3 +49,14 @@ export async function hostToLobby(p, url, count = 10) {
   await p.waitForSelector("#roomcode", { timeout: 15000 });
   return (await p.textContent("#roomcode")).trim();
 }
+
+export async function joinAs(page, url, code, name) {
+  await page.goto(`${url}#join=${code}`);
+  await page.fill("#nick", name);
+  await page.click("#joinbtn");
+}
+// The host keeps the answers; tests read them from its saved party.
+export const answer = (host, code) => host.evaluate(c => {
+  const s = JSON.parse(localStorage.getItem("nd_party_host_" + c));
+  return s.songs[s.ref.state.song].title;
+}, code);

@@ -1,22 +1,12 @@
 // A whole party: host on the TV, two phones, a name thief, a reveal, and the podium.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { setup, hostToLobby } from "./party-helpers.mjs";
+import { setup, hostToLobby, joinAs, answer } from "./party-helpers.mjs";
 
 const env = await setup();
 after(() => env.close());
 const T = { timeout: 15000 };
 
-export async function joinAs(page, url, code, name) {
-  await page.goto(`${url}#join=${code}`);
-  await page.fill("#nick", name);
-  await page.click("#joinbtn");
-}
-// The host keeps the answers; tests read them from its saved party.
-export const answer = (host, code) => host.evaluate(c => {
-  const s = JSON.parse(localStorage.getItem("nd_party_host_" + c));
-  return s.songs[s.ref.state.song].title;
-}, code);
 const guess = async (p, text) => { await p.fill("#g", text); await p.click(".go"); };
 const text = (p, sel) => p.textContent(sel);
 
