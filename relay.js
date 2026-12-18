@@ -77,6 +77,7 @@ function createRelay(cfg) {
       });
       return ref.set(true);
     },
+    stopOnline(code, pid) { this._offOnline?.(); this._offOnline = null; return R(code, `players/${pid}/online`).onDisconnect().cancel().catch(() => {}); },
     guess: (code, song, pid, text) => R(code, `guesses/${song}`).push({ pid, text: String(text).slice(0, 80), at: SV })
   };
 }

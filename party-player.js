@@ -15,7 +15,7 @@ async function join(code) {
   if (!(await relay.roomExists(code).catch(() => false))) return ND.home(`Couldn't find party ${code}. Check the code on the TV.`);
   leave();
   P = { code, relay, pid: null, name: "", state: null, players: {}, mine: [], offs: [] };
-  P.offs.push(relay.onPlayers(code, p => { P.players = p; update(); }));
+  P.offs.push(relay.onPlayers(code, p => { P.players = p; if (!seatLost()) update(); }));
   const saved = ND.store.get(saveKey(code));
   if (saved?.pid) {   // same phone coming back: take its seat straight away
     const players = await new Promise(res => { const off = relay.onPlayers(code, p => { off(); res(p); }); });
@@ -58,6 +58,17 @@ function enter(pid, name) {
     requestAnimationFrame(() => document.querySelector(".field")?.classList.add("shake"));
   }));
   draw();
+}
+// Someone took this seat over on another phone (we were offline): go back to picking a name.
+function seatLost() {
+  if (!P?.pid || !P.players[P.pid] || P.players[P.pid].uid === P.relay.uid()) return false;
+  const name = P.name;
+  P.relay.stopOnline(P.code, P.pid);
+  ND.store.del(saveKey(P.code));
+  P.offs.splice(1).forEach(off => off());   // keep only the players listener
+  Object.assign(P, { pid: null, state: null, mine: [] });
+  nameForm("", `Someone else is playing as ${name}. Pick a name to keep playing.`);
+  return true;
 }
 function leave() { P?.offs.forEach(off => off()); P = null; }
 

@@ -53,7 +53,7 @@ async function createParty(name, songs, count) {
   } catch (e) { return ND.home(e.message); }
   relay.cleanupOldRooms();
   teardown();
-  H = { code, relay, name, count, pending: songs, songs: null, ref: null, scores: {}, players: {}, feed: [], found: 0, offs: [] };
+  H = { code, relay, name, count, pending: songs, songs: null, ref: null, scores: {}, players: {}, fresh: {}, feed: [], found: 0, offs: [] };
   history.replaceState(null, "", "#host=" + code);
   save();
   listen();
@@ -81,9 +81,10 @@ async function hostResume(code) {
   let relay;
   try { relay = await K.relay(); } catch (e) { return ND.home(e.message); }
   teardown();
-  H = { code, relay, name: s.name, count: s.count, pending: s.pending, songs: s.songs, scores: s.scores || {}, players: {}, feed: [], found: s.songs?.length || 0, offs: [],
+  H = { code, relay, name: s.name, count: s.count, pending: s.pending, songs: s.songs, scores: s.scores || {}, players: {}, fresh: {}, feed: [], found: s.songs?.length || 0, offs: [],
     ref: s.ref ? restoreReferee(s.ref, { isMatch: ND.isMatch }) : null };
   listen();
+  if (H.ref) pushState();   // phones catch up if the TV died between saving and telling them
   render();
   if (!H.songs && H.pending) loadSongs();
 }
@@ -103,13 +104,17 @@ function teardown() {   // stop listening to a previous party on this device
 }
 function watchGuesses() {   // listen to the current song's guesses only
   if (!H.ref || H.ref.state.phase === "lobby" || guessSong === H.ref.state.song) return;
-  offGuesses?.(); guessSong = H.ref.state.song;
-  offGuesses = H.relay.onGuesses(H.code, guessSong, serial(onGuess));
+  offGuesses?.();
+  const song = guessSong = H.ref.state.song;
+  offGuesses = H.relay.onGuesses(H.code, song, serial((k, g) => onGuess(k, g, song)));
 }
 
 async function onClaim(key, c) {
   const name = String(c.name).trim().slice(0, 20);
-  const r = resolveClaim(H.players, c.uid, name);
+  const now = Date.now(), seats = Object.fromEntries(Object.entries(H.players).map(([id, p]) =>
+    [id, { ...p, online: p.online || now - (H.fresh[id] || 0) < 15000 }]));
+  const r = resolveClaim(seats, c.uid, name);
+  if (r.action === "create" || r.action === "reassign") H.fresh[r.pid] = now;
   if (r.action === "create") {
     H.players[r.pid] = { name, uid: c.uid, online: false, score: 0, joinedAt: Date.now() };
     H.scores[r.pid] = 0; save();
@@ -121,36 +126,37 @@ async function onClaim(key, c) {
   await H.relay.answerClaim(H.code, key, r.action === "taken" ? "taken" : r.pid);
 }
 
-async function onGuess(key, g) {
+async function onGuess(key, g, forSong) {
   if (!H?.ref || !g) return;
-  const res = H.ref.judge({ key, pid: g.pid, text: g.text, song: guessSong });
-  if (res.type === "ignored") return;
   const name = H.players[g.pid]?.name || "Someone";
+  const res = H.ref.judge({ key, pid: g.pid, name, text: g.text, song: forSong });
+  if (res.type === "ignored") return;
   if (res.type === "wrong") {
     H.scores[g.pid] = (H.scores[g.pid] || 0) + res.delta; save();
     await H.relay.setScore(H.code, g.pid, H.scores[g.pid]);
-    await H.relay.pushFeed(H.code, { pid: g.pid, name, text: String(g.text).slice(0, 80), delta: res.delta, song: H.ref.state.song });
+    await H.relay.pushFeed(H.code, { pid: g.pid, name, text: String(g.text).slice(0, 80), delta: res.delta, song: forSong });
     return;
   }
   H.scores[g.pid] = (H.scores[g.pid] || 0) + res.pts; save();
   await H.relay.setScore(H.code, g.pid, H.scores[g.pid]);
-  await pushState({ pid: g.pid, name, pts: res.pts });
+  await pushState();
   render();
   ND.chime();
   ND.playClip(Infinity, 0.5, song().url);
 }
 
 const song = () => H.songs[H.ref.state.song];
-function pushState(winner = null) {
+function pushState() {
   const s = H.ref.state, done = s.phase === "won" || s.phase === "revealed";
   return H.relay.setState(H.code, { phase: s.phase, song: s.song, stage: s.stage, total: H.songs?.length || H.count,
-    winner: s.phase === "won" ? (winner || H.lastWinner) : null,
-    answer: done ? { title: song().title, artist: song().artist, art: song().art } : null }).then(() => { if (winner) H.lastWinner = winner; });
+    winner: s.phase === "won" ? s.winner : null,
+    answer: done ? { title: song().title, artist: song().artist, art: song().art } : null });
 }
 
 // ---------- host actions ----------
 function act(fn) { return () => { ND.stop(); fn(); save(); pushState(); watchGuesses(); render(); }; }
 const begin = act(() => { ND.initAudio(); K.stayAwake(); H.ref.start(); });
+const wake = fn => () => { ND.initAudio(); fn(); };
 const skip = act(() => H.ref.skip());
 const reveal = act(() => H.ref.reveal());
 const next = act(() => H.ref.next());
@@ -211,14 +217,14 @@ function round() {
       <ul id="feed" class="feed">${feedHtml()}</ul>
     </div>
     <div class="side">${joinBox(false)}<h3>Scores</h3><ol id="board" class="board">${board()}</ol></div></section>`, s.stage === 0);
-  document.getElementById("play").addEventListener("click", () => { K.stayAwake(); ND.playClip(sec, 0, song().url); });
-  document.getElementById("skip")?.addEventListener("click", skip);
-  document.getElementById("reveal")?.addEventListener("click", () => { reveal(); ND.playClip(Infinity, 0, song().url); });
+  document.getElementById("play").addEventListener("click", () => { ND.initAudio(); K.stayAwake(); ND.playClip(sec, 0, song().url); });
+  document.getElementById("skip")?.addEventListener("click", wake(skip));
+  document.getElementById("reveal")?.addEventListener("click", () => { ND.initAudio(); reveal(); ND.playClip(Infinity, 0, song().url); });
   drawQr();
 }
 
 function answer() {
-  const s = H.ref.state, t = song(), w = s.phase === "won" ? H.lastWinner : null;
+  const s = H.ref.state, t = song(), w = s.phase === "won" ? s.winner : null;
   ND.view(`<section class="tv">
     <div class="stage-col center reveal ${w ? "win" : "lose"}">
       <p class="verdict big-verdict">${w ? `${esc(w.name)} got it! +${w.pts}` : "Nobody got it"}</p>
@@ -231,9 +237,9 @@ function answer() {
     <div class="side">${joinBox(false)}<h3>Scores</h3><ol id="board" class="board">${board()}</ol></div></section>`);
   const p = document.getElementById("pause");
   p.addEventListener("click", () => {
-    if (p.textContent === "Pause") { ND.stop(); p.textContent = "Play"; } else { ND.playClip(Infinity, 0, t.url); p.textContent = "Pause"; }
+    if (p.textContent === "Pause") { ND.stop(); p.textContent = "Play"; } else { ND.initAudio(); ND.playClip(Infinity, 0, t.url); p.textContent = "Pause"; }
   });
-  document.getElementById("next").addEventListener("click", next);
+  document.getElementById("next").addEventListener("click", wake(next));
   drawQr();
 }
 

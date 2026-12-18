@@ -500,7 +500,7 @@ async function route() {
 }
 // Shared with Party mode (party-host.js, party-player.js)
 const ND = window.ND = { CFG, STAGES, POINTS, MAXS, REDIRECT, esc, store, sleep, shuffle, RECORD, view, copy, isMatch,
-  findClips, pickPlaylist, pasteView, spotifyLogin, token, initAudio, playClip, stop, chime, home, party: window.ND?.party };
+  findClips, pickPlaylist, pasteView, spotifyLogin, token, initAudio, playClip, stop, chime, home, audioMode: () => audioMode, party: window.ND?.party };
 addEventListener("hashchange", route);
 addEventListener("DOMContentLoaded", route);
 }

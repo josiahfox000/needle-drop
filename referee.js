@@ -22,12 +22,12 @@ function createReferee({ songs, stages, points, penalty, isMatch }, saved) {
       if (state.phase !== "won" && state.phase !== "revealed") return;
       if (state.song + 1 < songs.length) fresh(state.song + 1); else state.phase = "podium";
     },
-    judge({ key, pid, text, song }) {
+    judge({ key, pid, name, text, song }) {
       if (state.phase !== "playing" || song !== state.song || seen.has(key)) return { type: "ignored" };
       seen.add(key);
       if (isMatch(text, songs[state.song].title)) {
         const pts = points[state.stage];
-        state.phase = "won"; state.winner = { pid, pts };
+        state.phase = "won"; state.winner = name == null ? { pid, pts } : { pid, name, pts };
         return { type: "win", pid, pts };
       }
       return { type: "wrong", pid, delta: -penalty };

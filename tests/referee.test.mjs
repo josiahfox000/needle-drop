@@ -93,3 +93,10 @@ test("standings: ties share a place", () => {
   const s = standings({ a: { name: "A", score: 100, joinedAt: 2 }, b: { name: "B", score: 100, joinedAt: 1 }, c: { name: "C", score: -25, joinedAt: 0 } });
   assert.deepEqual(s.map(x => [x.pid, x.place]), [["b", 1], ["a", 1], ["c", 3]]);
 });
+test("judge: winner keeps the name for the TV", () => {
+  const r = make(); r.start();
+  r.judge({ key: "k1", pid: "p1", name: "Chloe", text: "toxic", song: 0 });
+  assert.deepEqual(r.state.winner, { pid: "p1", name: "Chloe", pts: 100 });
+  const r2 = restoreReferee(JSON.parse(JSON.stringify(r.snapshot())), { isMatch });
+  assert.equal(r2.state.winner.name, "Chloe");
+});
