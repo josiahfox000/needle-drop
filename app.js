@@ -255,14 +255,51 @@ async function copy(text, btn) {
 }
 
 // ---------- the game ----------
-let G = null, stopT = 0;
-function stop() { clearTimeout(stopT); player.pause(); document.querySelector(".spin-wrap")?.classList.remove("spinning"); }
-function playClip(sec) {
+// Audio: Web Audio plays exact clip lengths with no start delay, from a song loaded ahead of time.
+// If Apple's file can't be loaded that way, fall back to the <audio> tag, stopped by watching its position.
+let G = null, ctx = null, src = null, raf = 0, safety = 0, playId = 0;
+const bufs = {};
+function initAudio() {
+  try { if ("audioSession" in navigator) navigator.audioSession.type = "playback"; } catch {}  // play even with the iPhone ringer off
+  try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); ctx.resume(); } catch { ctx = null; }
+}
+function loadBuf(url) {
+  if (!ctx || !url) return Promise.resolve(null);
+  return bufs[url] ||= fetch(url).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); })
+    .then(b => new Promise((res, rej) => ctx.decodeAudioData(b, res, rej))).catch(() => null);
+}
+const spinning = on => document.querySelector(".spin-wrap")?.classList.toggle("spinning", on);
+function stop() {
+  playId++;
+  cancelAnimationFrame(raf); clearTimeout(safety);
+  try { src?.stop(); } catch {}
+  src = null; player.pause(); spinning(false);
+}
+async function playClip(sec) {
   stop();
-  const wrap = document.querySelector(".spin-wrap");
+  const my = playId, url = G?.songs[G.idx]?.previewUrl;
+  if (ctx?.state === "suspended") ctx.resume();
+  const buf = await loadBuf(url);
+  if (my !== playId) return;                       // something else started since
+  if (buf) {
+    src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+    src.onended = () => { if (my === playId) spinning(false); };
+    src.start(0, 0, Math.min(sec, buf.duration));
+    spinning(true);
+    return;
+  }
   player.currentTime = 0;
-  player.addEventListener("playing", () => { wrap?.classList.add("spinning"); stopT = setTimeout(stop, sec * 1000); }, { once: true });
-  player.play().catch(() => { wrap?.classList.remove("spinning"); });
+  player.play().then(() => {
+    if (my !== playId) return player.pause();
+    spinning(true);
+    const tick = () => {
+      if (my !== playId) return;
+      if (player.currentTime >= sec || player.ended) return stop();
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    safety = setTimeout(() => { if (my === playId) stop(); }, sec * 1000 + 2500);
+  }).catch(() => spinning(false));
 }
 
 async function startGame(code) {
@@ -284,6 +321,7 @@ async function startGame(code) {
     ${past ? `<p class="note">You already scored ${past.score} on this one. Playing again won't change it.</p>` : ""}
     <button id="start" class="btn big">Tap to start</button></section>`);
   document.getElementById("start").addEventListener("click", () => {
+    initAudio();
     player.src = songs[0].previewUrl; player.muted = true;
     player.play().then(() => { player.pause(); player.muted = false; }).catch(() => { player.muted = false; });  // unlocks audio on iPhone
     round();
@@ -294,6 +332,7 @@ function round() {
   const s = G.songs[G.idx];
   G.stage = 0; G.tries = [];
   if (!player.src.endsWith(s.previewUrl)) { player.src = s.previewUrl; player.load(); }
+  loadBuf(s.previewUrl); loadBuf(G.songs[G.idx + 1]?.previewUrl);   // load this song and the next ahead of time
   drawRound();
 }
 function drawRound() {
