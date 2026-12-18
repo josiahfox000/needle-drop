@@ -279,8 +279,13 @@ function stop() {
   playId++;
   cancelAnimationFrame(raf); clearTimeout(safety);
   try { src?.stop(); } catch {}
-  src = null; player.pause(); spinning(false); head(0);
+  src = null; limit = 0; player.pause(); spinning(false); head(0);
 }
+// Guard: the <audio> tag may only make sound while a clip asked for it, and only up to that clip's length.
+let limit = 0;   // 0 = not allowed to play, Infinity = whole song, else seconds
+const guard = () => { if (!player.paused && (!limit || player.currentTime > limit + 0.15)) { player.pause(); if (limit) stop(); } };
+player.addEventListener("playing", guard);
+player.addEventListener("timeupdate", guard);
 function head(sec) {   // moving playhead on the timeline while a clip plays
   const h = document.getElementById("head"); if (!h) return;
   h.style.transition = "none"; h.style.width = "0"; void h.offsetWidth;
@@ -312,6 +317,7 @@ async function playClip(sec, delay = 0) {   // delay: seconds before the song st
   player.loop = full;
   await seekToStart();
   if (my !== playId) return;
+  limit = sec;
   try { await player.play(); } catch { return spinning(false); }
   if (my !== playId) return player.pause();
   if (player.currentTime > 0.3) {                  // the phone ignored the rewind: rewind again
@@ -364,8 +370,9 @@ async function startGame(code) {
     <button id="start" class="btn big">Tap to start</button></section>`);
   document.getElementById("start").addEventListener("click", () => {
     initAudio();
-    player.src = songs[0].previewUrl; player.muted = true;
-    player.play().then(() => { player.pause(); player.muted = false; }).catch(() => { player.muted = false; });  // unlocks audio on iPhone
+    // wake up iPhone audio with a silent blip, without starting the first song
+    try { const b = ctx.createBuffer(1, 1, 22050), z = ctx.createBufferSource(); z.buffer = b; z.connect(ctx.destination); z.start(0); } catch {}
+    player.src = songs[0].previewUrl; player.load();
     round();
   });
 }
