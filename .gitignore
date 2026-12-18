@@ -1,0 +1,3 @@
+*.log
+.superpowers/
+node_modules/
