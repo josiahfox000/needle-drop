@@ -132,6 +132,10 @@ function home(msg) {
         ${hasSpotify ? `<button id="sp" class="btn">Pick a Spotify playlist</button>` : ""}
         <button id="paste" class="btn ${hasSpotify ? "ghost" : ""}">Paste songs instead</button>
       </div>
+      <div class="party-row">
+        <button id="party" class="btn ghost">Party mode</button>
+        <form id="joinf" class="joinf"><input id="joincode" maxlength="4" placeholder="Room code" aria-label="Room code" autocapitalize="characters" autocomplete="off"><button class="btn ghost">Join</button></form>
+      </div>
     </div>
   </section>
   <section class="how">
@@ -141,7 +145,13 @@ function home(msg) {
     <div><b>4</b><p>Copy your score and send it to the group.</p></div>
   </section>`);
   document.getElementById("sp")?.addEventListener("click", () => token() ? pickPlaylist() : spotifyLogin().catch(e => home(e.message)));
-  document.getElementById("paste").addEventListener("click", pasteView);
+  document.getElementById("paste").addEventListener("click", () => pasteView());
+  document.getElementById("party").addEventListener("click", () => ND.party?.hostSetup ? ND.party.hostSetup() : null);
+  document.getElementById("joinf").addEventListener("submit", e => {
+    e.preventDefault();
+    const c = document.getElementById("joincode").value.toUpperCase().replace(/[^A-Z]/g, "");
+    if (c.length === 4) location.hash = "#join=" + c;
+  });
 }
 
 async function pickPlaylist(next = build) {   // next(name, songs) gets the picked songs
@@ -480,6 +490,10 @@ async function route() {
     }
     catch (e) { return home(e.message); }
   }
+  const hp = location.hash.match(/^#host=([A-Z]{4})$/);
+  if (hp && ND.party?.hostResume) return ND.party.hostResume(hp[1]);
+  const jp = location.hash.match(/^#join=([A-Za-z]{4})$/);
+  if (jp && ND.party?.join) return ND.party.join(jp[1].toUpperCase());
   const m = location.hash.match(/^#g=([\w-]+)/);
   if (m) return startGame(m[1]);
   home();
