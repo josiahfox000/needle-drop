@@ -63,7 +63,7 @@ The why: game nights with friends in the same room, with the TV as the centerpie
 ### A round
 - Each song starts at the 0.5s clip. Clip stages are the same as solo: 0.5, 1, 2, 4, 8, 16 seconds.
 - **The host plays and replays** the current clip as often as they like. Only the host skips: they check with the room out loud, then tap **Skip** to move to the next longer clip.
-- Players type title guesses on their phones at any time while the song is live. Matching is the same forgiving title-only matching as solo (`isMatch`).
+- **Guessing opens the moment a song starts** (when the host taps Start game or Next song), even before the first clip is played. Blind guesses are allowed on purpose: a lucky one wins 100 points, and wrong ones still cost 25. *(Owner's call.)* Players type title guesses on their phones at any time while the song is live. Matching is the same forgiving title-only matching as solo (`isMatch`).
 - **First right answer wins** the song. Points are the same as solo for the clip stage at that moment: 100, 80, 60, 40, 20, 10.
 - **Each wrong guess costs 25 points**, every time, and scores can go below zero.
 - **Wrong guesses show on the TV** as a live feed, like "Sam guessed *Baby* ✕ −25". The guesser's phone also lists their own wrong guesses.
