@@ -143,7 +143,12 @@ async function playlistSongs(id) {
 }
 
 // ---------- views ----------
-function view(html) { app.innerHTML = html; window.scrollTo(0, 0); }
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// enter = fade and rise each block in, one after another
+function view(html, enter = true) {
+  app.innerHTML = html; window.scrollTo(0, 0);
+  if (enter) app.firstElementChild?.classList.add("enter");
+}
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 function home(msg) {
@@ -372,15 +377,16 @@ function round() {
   loadBuf(s.previewUrl); loadBuf(G.songs[G.idx + 1]?.previewUrl);   // load this song and the next ahead of time
   drawRound();
 }
-function drawRound() {
+function drawRound(shake = false) {
+  const first = G.stage === 0 && !G.tries.length, prevW = STAGES[Math.max(0, G.stage - 1)] / MAXS * 100;
   const total = G.results.reduce((a, r) => a + r.pts, 0);
   view(`<section class="game">
     <div class="meta"><span>Song ${G.idx + 1} / ${G.songs.length}</span><span class="pts">${total} pts</span></div>
     <div class="timeline" aria-hidden="true">
-      <i class="fill" style="width:${STAGES[G.stage] / MAXS * 100}%"></i><i id="head" class="head"></i>
+      <i id="fill" class="fill" style="width:${first ? STAGES[0] / MAXS * 100 : prevW}%"></i><i id="head" class="head"></i>
       ${STAGES.slice(0, -1).map(s => `<b style="left:${s / MAXS * 100}%"></b>`).join("")}
     </div>
-    <p class="tl-label" style="--x:${Math.max(4, Math.min(96, STAGES[G.stage] / MAXS * 100))}%">${STAGES[G.stage]}s</p>
+    <p id="tl" class="tl-label" style="--x:${Math.max(4, Math.min(96, first ? 0 : prevW))}%">${STAGES[G.stage]}s</p>
     <div class="stage-row">
       <button id="play" class="spin-wrap big play" aria-label="Play ${STAGES[G.stage]} second clip">${RECORD}<span class="tri"></span></button>
     </div>
@@ -391,9 +397,16 @@ function drawRound() {
         <button class="go" aria-label="Guess">→</button></label>
       <button id="skip" type="button" class="btn ghost skip">${G.stage < STAGES.length - 1 ? `Skip +${STAGES[G.stage + 1] - STAGES[G.stage]}s` : "Give up"}</button>
     </form>
-    <ul class="tries">${G.tries.map(t => `<li>✕ ${esc(t)}</li>`).join("")}</ul>
+    <ul class="tries">${G.tries.map((t, i) => `<li class="${i === G.tries.length - 1 ? "new" : ""}">✕ ${esc(t)}</li>`).join("")}</ul>
     <p id="mode" class="mode">${audioMode === "precise" ? "Precise audio" : audioMode === "basic" ? "Basic audio" : ""}</p>
-  </section>`);
+  </section>`, first);
+  // slide the timeline fill and label out to the new clip length
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const w = STAGES[G.stage] / MAXS * 100;
+    document.getElementById("fill").style.width = w + "%";
+    document.getElementById("tl").style.setProperty("--x", Math.max(4, Math.min(96, w)) + "%");
+  }));
+  if (shake) document.querySelector(".field").classList.add("shake");
   document.getElementById("play").addEventListener("click", () => playClip(STAGES[G.stage]));
   document.getElementById("skip").addEventListener("click", () => miss(null));
   document.getElementById("gf").addEventListener("submit", e => {
@@ -407,7 +420,7 @@ function miss(guess) {
   stop();
   G.tries.push(guess || "skipped");
   if (G.stage >= STAGES.length - 1) return reveal(0);
-  G.stage++; drawRound();
+  G.stage++; drawRound(!!guess);
   playClip(STAGES[G.stage]);
 }
 function reveal(pts) {
@@ -417,7 +430,8 @@ function reveal(pts) {
   const art = (s.artworkUrl100 || "").replace("100x100", "400x400");
   view(`<section class="panel center reveal ${pts ? "win" : "lose"}">
     <p class="verdict">${pts ? `+${pts} points` : "Missed it"}</p>
-    ${art ? `<img class="art" src="${esc(art)}" alt="">` : ""}
+    <div class="art-wrap">${pts ? `<span class="ring"></span>${Array.from({ length: 10 }, (_, i) => `<span class="spark" style="--a:${i * 36}deg;--d:${(i % 3) * 60}ms"></span>`).join("")}` : ""}
+      ${art ? `<img class="art" src="${esc(art)}" alt="">` : `<div class="art-ph">${RECORD}</div>`}</div>
     <h2>${esc(s.trackName)}</h2><p class="sub">${esc(s.artistName)}</p>
     <div class="row center">
       <button id="hear" class="btn ghost">Pause</button>
@@ -447,8 +461,8 @@ function finish() {
   view(`<section class="panel center">
     <div class="hero-art small">${RECORD}</div>
     <p class="verdict">${G.name}</p>
-    <h1 class="score">${score}<small>/${max}</small></h1>
-    <p class="squares">${sq}</p>
+    <h1 class="score"><span id="count">${calm ? score : 0}</span><small>/${max}</small></h1>
+    <p class="squares">${[...sq].map((c, i) => `<span style="animation-delay:${400 + i * 90}ms">${c}</span>`).join("")}</p>
     <p class="sub">🟩 first clip · 🟨 1–2s · 🟧 4s+ · ⬛ missed</p>
     ${first.score !== score ? `<p class="note">Your first try (${first.score}) is the one that counts.</p>` : ""}
     <div class="row center">
@@ -457,6 +471,11 @@ function finish() {
       <a class="btn ghost" href="./">Make a game</a>
     </div></section>`);
   document.getElementById("copyr").addEventListener("click", e => copy(text, e.target));
+  if (!calm) {   // count the score up
+    const el = document.getElementById("count"), t0 = performance.now(), dur = 1100;
+    const step = t => { const k = Math.min(1, (t - t0) / dur); el.textContent = Math.round(score * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  }
 }
 
 // ---------- routing ----------
