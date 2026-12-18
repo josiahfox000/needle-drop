@@ -1,0 +1,387 @@
+// Needle Drop: guess the song from a split second.
+// Plain script, no build step. Views render into #app.
+{
+const CFG = window.NEEDLE_CONFIG || {};
+const N = CFG.songsPerGame || 10;
+const COUNTRY = CFG.country || "US";
+const STAGES = [0.5, 1, 2, 4, 8, 16];          // clip length in seconds per try
+const POINTS = [100, 80, 60, 40, 20, 10];      // points for a correct guess at each try
+const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, "");
+const app = document.getElementById("app");
+const player = document.getElementById("player");
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} }
+};
+
+const RECORD = `<svg class="rec" viewBox="0 0 200 200" aria-hidden="true">
+  <circle cx="100" cy="100" r="99" fill="#0d0d1a"/>
+  ${[92, 84, 77, 70, 63, 56, 49].map(r => `<circle cx="100" cy="100" r="${r}" fill="none" stroke="#25253a" stroke-width="1.2"/>`).join("")}
+  <path d="M100 6 A94 94 0 0 1 188 70" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="10"/>
+  <circle cx="100" cy="100" r="38" fill="var(--sun)"/>
+  <circle cx="100" cy="100" r="4" fill="var(--blue)"/>
+</svg>`;
+
+// ---------- text matching ----------
+function norm(s) {
+  return String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s*[\(\[].*?[\)\]]/g, " ")        // (feat. X), [Remastered]
+    .replace(/\s+-\s+.*$/, "")                    // " - Remastered 2011"
+    .replace(/\b(feat|ft)\b\.?.*$/, "")
+    .replace(/&/g, "and").replace(/[^a-z0-9 ]/g, "")
+    .replace(/^the\s+/, "").replace(/\s+/g, " ").trim();
+}
+function loose(s) { // keeps words inside brackets, for titles like "(I Can't Get No) Satisfaction"
+  return String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+-\s+.*$/, "").replace(/&/g, "and").replace(/[^a-z0-9 ]/g, "")
+    .replace(/^the\s+/, "").replace(/\s+/g, " ").trim();
+}
+function lev(a, b) {
+  const m = a.length, n = b.length; let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+function close(g, t) {
+  if (!g || !t) return false;
+  if (g === t) return true;
+  const tol = t.length <= 4 ? 0 : t.length <= 8 ? 1 : Math.floor(t.length * 0.2);
+  return lev(g, t) <= tol;
+}
+function isMatch(guess, title) {
+  const g1 = norm(guess), g2 = loose(guess);
+  return close(g1, norm(title)) || close(g2, loose(title)) || close(g1, loose(title));
+}
+
+// ---------- iTunes (JSONP, since Apple's search does not allow browser fetch) ----------
+let jn = 0;
+function jsonp(url) {
+  return new Promise((res, rej) => {
+    const cb = "__nd" + (++jn), s = document.createElement("script");
+    const done = () => { clearTimeout(t); delete window[cb]; s.remove(); };
+    const t = setTimeout(() => { done(); rej(new Error("timeout")); }, 12000);
+    window[cb] = d => { done(); res(d); };
+    s.onerror = () => { done(); rej(new Error("blocked")); };
+    s.src = url + (url.includes("?") ? "&" : "?") + "callback=" + cb;
+    document.head.appendChild(s);
+  });
+}
+async function itunes(url) {
+  try { return await jsonp(url); }
+  catch { await sleep(20000); return jsonp(url); }   // Apple allows ~20 lookups a minute; wait and retry once
+}
+async function findSong(song) {
+  const term = song.raw || `${song.artist} ${song.title}`;
+  const d = await itunes(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=10&country=${COUNTRY}`);
+  const rs = (d.results || []).filter(r => r.previewUrl && r.trackId);
+  if (!rs.length) return null;
+  if (song.raw) return rs[0];
+  const nt = norm(song.title), na = norm(song.artist);
+  const score = r => (norm(r.trackName) === nt ? 4 : close(norm(r.trackName), nt) ? 2 : 0)
+    + (norm(r.artistName).includes(na) || na.includes(norm(r.artistName)) ? 3 : 0)
+    + (/live|karaoke|tribute|cover|instrumental/i.test(r.trackName + r.collectionName) ? -2 : 0)
+    + (r.trackExplicitness === "explicit" ? 0.5 : 0);
+  const best = rs.map(r => [score(r), r]).sort((a, b) => b[0] - a[0])[0];
+  return best[0] >= 5 ? best[1] : null;
+}
+
+// ---------- share codes ----------
+const enc = o => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const dec = s => JSON.parse(decodeURIComponent(escape(atob(s.replace(/-/g, "+").replace(/_/g, "/")))));
+const gameUrl = code => `${REDIRECT}#g=${code}`;
+
+// ---------- Spotify (PKCE login, no secret) ----------
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+async function spotifyLogin() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  store.set("nd_pkce", verifier);
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  const p = new URLSearchParams({
+    client_id: CFG.spotifyClientId, response_type: "code", redirect_uri: REDIRECT,
+    code_challenge_method: "S256", code_challenge: challenge,
+    scope: "playlist-read-private playlist-read-collaborative"
+  });
+  location.href = "https://accounts.spotify.com/authorize?" + p;
+}
+async function finishLogin(code) {
+  const body = new URLSearchParams({
+    client_id: CFG.spotifyClientId, grant_type: "authorization_code", code,
+    redirect_uri: REDIRECT, code_verifier: store.get("nd_pkce", "")
+  });
+  const r = await fetch("https://accounts.spotify.com/api/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body });
+  const d = await r.json();
+  if (!r.ok) throw new Error(d.error_description || d.error || "Spotify login failed");
+  store.set("nd_token", { t: d.access_token, exp: Date.now() + (d.expires_in - 60) * 1000 });
+  store.del("nd_pkce");
+}
+function token() { const t = store.get("nd_token"); return t && t.exp > Date.now() ? t.t : null; }
+async function sp(path) {
+  const url = path.startsWith("http") ? path : "https://api.spotify.com/v1" + path;
+  const r = await fetch(url, { headers: { Authorization: "Bearer " + token() } });
+  if (r.status === 401) { store.del("nd_token"); throw new Error("login"); }
+  if (!r.ok) { const e = new Error("Spotify said " + r.status); e.status = r.status; throw e; }
+  return r.json();
+}
+async function playlistSongs(id) {
+  let next = `/playlists/${id}/items?limit=100`, rows = [];
+  try { while (next) { const d = await sp(next); rows.push(...d.items); next = d.next; } }
+  catch (e) {
+    if (e.message === "login") throw e;
+    rows = []; next = `/playlists/${id}/tracks?limit=100`;   // older endpoint name
+    while (next) { const d = await sp(next); rows.push(...d.items); next = d.next; }
+  }
+  return rows.map(r => r.item || r.track).filter(t => t && t.type === "track" && t.name && t.artists?.length)
+    .map(t => ({ title: t.name, artist: t.artists[0].name }));
+}
+
+// ---------- views ----------
+function view(html) { app.innerHTML = html; window.scrollTo(0, 0); }
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+function home(msg) {
+  const hasSpotify = !!CFG.spotifyClientId;
+  view(`<section class="hero">
+    <div class="hero-art">${RECORD}</div>
+    <div class="hero-copy">
+      <h1>Name that song from half a second.</h1>
+      <p>Pick one of your playlists, get a link, text it to friends. Everyone gets the same ${N} songs, and the fewer seconds you need, the more points you get.</p>
+      ${msg ? `<p class="note">${esc(msg)}</p>` : ""}
+      <div class="row">
+        ${hasSpotify ? `<button id="sp" class="btn">Pick a Spotify playlist</button>` : ""}
+        <button id="paste" class="btn ${hasSpotify ? "ghost" : ""}">Paste songs instead</button>
+      </div>
+    </div>
+  </section>
+  <section class="how">
+    <div><b>1</b><p>Hear a half-second clip.</p></div>
+    <div><b>2</b><p>Type the title, or skip to hear more.</p></div>
+    <div><b>3</b><p>Clips grow: 0.5s, 1s, 2s, 4s, 8s, 16s.</p></div>
+    <div><b>4</b><p>Copy your score and send it to the group.</p></div>
+  </section>`);
+  document.getElementById("sp")?.addEventListener("click", () => token() ? pickPlaylist() : spotifyLogin().catch(e => home(e.message)));
+  document.getElementById("paste").addEventListener("click", pasteView);
+}
+
+async function pickPlaylist() {
+  view(`<section class="panel"><h2>Your playlists</h2><p class="loading">Getting your playlists…</p></section>`);
+  try {
+    const me = await sp("/me");
+    let next = "/me/playlists?limit=50", lists = [];
+    while (next && lists.length < 300) { const d = await sp(next); lists.push(...d.items.filter(Boolean)); next = d.next; }
+    const mine = p => p.owner?.id === me.id || p.collaborative;
+    lists.sort((a, b) => mine(b) - mine(a));
+    view(`<section class="panel"><h2>Pick a playlist</h2>
+      <p class="sub">Spotify only lets this game read playlists you made. To use one you follow, copy its songs into a playlist of your own first.</p>
+      <input id="filter" type="search" placeholder="Search your playlists" autocomplete="off">
+      <ul class="lists">${lists.map((p, i) => `<li><button data-i="${i}" class="pl ${mine(p) ? "" : "dim"}">
+        ${p.images?.[0]?.url ? `<img src="${esc(p.images[0].url)}" alt="">` : `<span class="noimg"></span>`}
+        <span><b>${esc(p.name)}</b><small>${mine(p) ? "Yours" : "Followed, may not load"}</small></span></button></li>`).join("")}</ul></section>`);
+    app.querySelectorAll(".pl").forEach(b => b.addEventListener("click", async () => {
+      const p = lists[b.dataset.i];
+      view(`<section class="panel"><h2>${esc(p.name)}</h2><p class="loading">Reading songs…</p></section>`);
+      try {
+        const songs = await playlistSongs(p.id);
+        if (songs.length < 3) return home("That playlist didn't give back enough songs. Try one you made yourself.");
+        build(p.name, songs);
+      } catch (e) {
+        if (e.message === "login") return spotifyLogin();
+        home(e.status === 403 ? "Spotify wouldn't share that playlist's songs. Try one you made yourself, or paste the songs in." : "Couldn't read that playlist: " + e.message);
+      }
+    }));
+    const f = document.getElementById("filter");
+    f.addEventListener("input", () => {
+      const q = f.value.toLowerCase();
+      app.querySelectorAll(".lists li").forEach((li, i) => li.hidden = !lists[i].name.toLowerCase().includes(q));
+    });
+  } catch (e) {
+    if (e.message === "login") return spotifyLogin();
+    home("Spotify trouble: " + e.message + ". You can paste songs instead.");
+  }
+}
+
+function pasteView() {
+  view(`<section class="panel"><h2>Paste your songs</h2>
+    <p class="sub">One song per line, like <i>Mr. Brightside - The Killers</i>. Paste at least ${N}; more is better, since a few may not be found.</p>
+    <label for="pname">Game name</label><input id="pname" type="text" placeholder="Road trip bangers" maxlength="60">
+    <label for="plist">Songs</label><textarea id="plist" rows="12" placeholder="Mr. Brightside - The Killers&#10;September - Earth, Wind &amp; Fire"></textarea>
+    <div class="row"><button id="go" class="btn">Make the game</button><a href="./" class="btn ghost">Back</a></div></section>`);
+  document.getElementById("go").addEventListener("click", () => {
+    const lines = document.getElementById("plist").value.split(/\n/).map(s => s.trim()).filter(Boolean);
+    if (lines.length < 3) return alertIn("Paste at least 3 songs.");
+    build(document.getElementById("pname").value.trim() || "Mixtape", lines.map(raw => ({ raw })));
+  });
+}
+function alertIn(t) { let n = app.querySelector(".note"); if (!n) { n = document.createElement("p"); n.className = "note"; app.querySelector(".panel").prepend(n); } n.textContent = t; }
+
+async function build(name, songs) {
+  const pool = shuffle(songs).slice(0, N + 8), found = [], seen = new Set();
+  view(`<section class="panel center"><div class="spin-wrap spinning">${RECORD}</div>
+    <h2>Finding song clips</h2><p class="sub">Apple only lets us look up a few songs a minute, so this takes about half a minute.</p>
+    <div class="bar"><i id="pb"></i></div><p id="pt" class="sub">0 of ${N}</p></section>`);
+  for (let i = 0; i < pool.length && found.length < N; i++) {
+    if (i) await sleep(3100);
+    try { const r = await findSong(pool[i]); if (r && !seen.has(r.trackId)) { seen.add(r.trackId); found.push(r.trackId); } } catch {}
+    const pb = document.getElementById("pb"); if (!pb) return;
+    pb.style.width = (found.length / N * 100) + "%";
+    document.getElementById("pt").textContent = `${found.length} of ${N}`;
+  }
+  if (found.length < 3) return home("Couldn't find enough of those songs on Apple. Try another playlist.");
+  shareView(enc({ n: name, i: found, c: COUNTRY }), name, found.length);
+}
+
+function shareView(code, name, count) {
+  const url = gameUrl(code);
+  view(`<section class="panel center"><div class="hero-art small">${RECORD}</div>
+    <h2>${esc(name)} is ready</h2><p class="sub">${count} songs. Send this link to your friends, then play it yourself.</p>
+    <input id="link" type="text" readonly value="${esc(url)}">
+    <div class="row center">
+      <button id="copy" class="btn">Copy link</button>
+      <a class="btn ghost" href="sms:&body=${encodeURIComponent(`Beat my score on Needle Drop: ${name} ${url}`)}">Text it</a>
+      <a class="btn ghost" href="#g=${code}">Play now</a>
+    </div></section>`);
+  document.getElementById("copy").addEventListener("click", e => copy(url, e.target));
+}
+async function copy(text, btn) {
+  try { await navigator.clipboard.writeText(text); btn.textContent = "Copied!"; }
+  catch { const l = document.getElementById("link"); if (l) { l.select(); } btn.textContent = "Select and copy"; }
+  setTimeout(() => btn.textContent = btn.dataset.label || "Copy link", 1800);
+}
+
+// ---------- the game ----------
+let G = null, stopT = 0;
+function stop() { clearTimeout(stopT); player.pause(); document.querySelector(".spin-wrap")?.classList.remove("spinning"); }
+function playClip(sec) {
+  stop();
+  const wrap = document.querySelector(".spin-wrap");
+  player.currentTime = 0;
+  player.addEventListener("playing", () => { wrap?.classList.add("spinning"); stopT = setTimeout(stop, sec * 1000); }, { once: true });
+  player.play().catch(() => { wrap?.classList.remove("spinning"); });
+}
+
+async function startGame(code) {
+  let g;
+  try { g = dec(code); if (!g.i?.length) throw 0; } catch { return home("That game link looks broken. Ask for it again."); }
+  view(`<section class="panel center"><p class="loading">Loading the game…</p></section>`);
+  let d;
+  try { d = await itunes(`https://itunes.apple.com/lookup?id=${g.i.join(",")}&entity=song&country=${g.c || COUNTRY}`); }
+  catch { return home("Couldn't reach Apple's music previews. Check your connection and open the link again."); }
+  const byId = Object.fromEntries((d.results || []).filter(r => r.previewUrl).map(r => [r.trackId, r]));
+  const songs = g.i.map(id => byId[id]).filter(Boolean);
+  if (!songs.length) return home("None of this game's songs are available right now.");
+  const past = store.get("nd_res_" + code);
+  G = { code, name: g.n || "Mixtape", songs, idx: 0, stage: 0, tries: [], results: [] };
+  view(`<section class="panel center start">
+    <div class="spin-wrap big">${RECORD}</div>
+    <h1>${esc(G.name)}</h1>
+    <p class="sub">${songs.length} songs. Each clip starts at half a second. Guess early for more points.</p>
+    ${past ? `<p class="note">You already scored ${past.score} on this one. Playing again won't change it.</p>` : ""}
+    <button id="start" class="btn big">Tap to start</button></section>`);
+  document.getElementById("start").addEventListener("click", () => {
+    player.src = songs[0].previewUrl; player.muted = true;
+    player.play().then(() => { player.pause(); player.muted = false; }).catch(() => { player.muted = false; });  // unlocks audio on iPhone
+    round();
+  });
+}
+
+function round() {
+  const s = G.songs[G.idx];
+  G.stage = 0; G.tries = [];
+  if (!player.src.endsWith(s.previewUrl)) { player.src = s.previewUrl; player.load(); }
+  drawRound();
+}
+function drawRound() {
+  const total = G.results.reduce((a, r) => a + r.pts, 0);
+  view(`<section class="game">
+    <div class="meta"><span>Song ${G.idx + 1} of ${G.songs.length}</span><span>${total} pts</span></div>
+    <button id="play" class="spin-wrap big play" aria-label="Play ${STAGES[G.stage]} second clip">${RECORD}<span class="tri"></span></button>
+    <div class="stages">${STAGES.map((s, i) => `<span class="${i < G.stage ? "used" : i === G.stage ? "now" : ""}">${s}s</span>`).join("")}</div>
+    <p class="sub center">Tap the record to hear ${STAGES[G.stage]} second${STAGES[G.stage] === 1 ? "" : "s"} for ${POINTS[G.stage]} points.</p>
+    <form id="gf" class="guess" autocomplete="off">
+      <input id="g" type="text" placeholder="Type the song title" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button class="btn">Guess</button>
+    </form>
+    <div class="row center"><button id="skip" class="btn ghost">${G.stage < STAGES.length - 1 ? `Skip, hear ${STAGES[G.stage + 1]}s` : "Give up"}</button></div>
+    <ul class="tries">${G.tries.map(t => `<li>✕ ${esc(t)}</li>`).join("")}</ul>
+  </section>`);
+  document.getElementById("play").addEventListener("click", () => playClip(STAGES[G.stage]));
+  document.getElementById("skip").addEventListener("click", () => miss(null));
+  document.getElementById("gf").addEventListener("submit", e => {
+    e.preventDefault();
+    const v = document.getElementById("g").value.trim();
+    if (!v) return;
+    if (isMatch(v, G.songs[G.idx].trackName)) reveal(POINTS[G.stage]); else miss(v);
+  });
+}
+function miss(guess) {
+  stop();
+  G.tries.push(guess || "skipped");
+  if (G.stage >= STAGES.length - 1) return reveal(0);
+  G.stage++; drawRound();
+  playClip(STAGES[G.stage]);
+}
+function reveal(pts) {
+  stop();
+  const s = G.songs[G.idx];
+  G.results.push({ pts, stage: pts ? G.stage : -1 });
+  const art = (s.artworkUrl100 || "").replace("100x100", "400x400");
+  view(`<section class="panel center reveal ${pts ? "win" : "lose"}">
+    <p class="verdict">${pts ? `+${pts} points` : "Missed it"}</p>
+    ${art ? `<img class="art" src="${esc(art)}" alt="">` : ""}
+    <h2>${esc(s.trackName)}</h2><p class="sub">${esc(s.artistName)}</p>
+    <div class="row center">
+      <button id="hear" class="btn ghost">Hear more</button>
+      <button id="next" class="btn">${G.idx < G.songs.length - 1 ? "Next song" : "See score"}</button>
+    </div>
+    <a class="apple" href="${esc(s.trackViewUrl)}" target="_blank" rel="noopener">Listen on Apple Music</a></section>`);
+  document.getElementById("hear").addEventListener("click", () => playClip(30));
+  document.getElementById("next").addEventListener("click", () => {
+    stop();
+    if (++G.idx < G.songs.length) round(); else finish();
+  });
+}
+function finish() {
+  const score = G.results.reduce((a, r) => a + r.pts, 0), max = G.songs.length * POINTS[0];
+  const sq = G.results.map(r => r.stage < 0 ? "⬛" : r.stage === 0 ? "🟩" : r.stage <= 2 ? "🟨" : "🟧").join("");
+  const key = "nd_res_" + G.code;
+  if (!store.get(key)) store.set(key, { score, sq });
+  const first = store.get(key);
+  const text = `Needle Drop: ${G.name}\n${first.score}/${max}\n${first.sq}\n${gameUrl(G.code)}`;
+  view(`<section class="panel center">
+    <div class="hero-art small">${RECORD}</div>
+    <p class="verdict">${G.name}</p>
+    <h1 class="score">${score}<small>/${max}</small></h1>
+    <p class="squares">${sq}</p>
+    <p class="sub">🟩 first clip · 🟨 1–2s · 🟧 4s+ · ⬛ missed</p>
+    ${first.score !== score ? `<p class="note">Your first try (${first.score}) is the one that counts.</p>` : ""}
+    <div class="row center">
+      <button id="copyr" class="btn" data-label="Copy my score">Copy my score</button>
+      <a class="btn ghost" href="sms:&body=${encodeURIComponent(text)}">Text it</a>
+      <a class="btn ghost" href="./">Make a game</a>
+    </div></section>`);
+  document.getElementById("copyr").addEventListener("click", e => copy(text, e.target));
+}
+
+// ---------- routing ----------
+async function route() {
+  stop();
+  const q = new URLSearchParams(location.search);
+  if (q.get("code") || q.get("error")) {
+    history.replaceState(null, "", REDIRECT);
+    if (q.get("error")) return home("Spotify login was cancelled.");
+    try { await finishLogin(q.get("code")); return pickPlaylist(); }
+    catch (e) { return home(e.message); }
+  }
+  const m = location.hash.match(/^#g=([\w-]+)/);
+  if (m) return startGame(m[1]);
+  home();
+}
+addEventListener("hashchange", route);
+route();
+}
