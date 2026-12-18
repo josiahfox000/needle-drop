@@ -158,8 +158,8 @@ async function pickPlaylist(next = build) {   // next(name, songs) gets the pick
   view(`<section class="panel"><h2>Your playlists</h2><p class="loading">Getting your playlists…</p></section>`);
   try {
     const me = await sp("/me");
-    let next = "/me/playlists?limit=50", lists = [];
-    while (next && lists.length < 300) { const d = await sp(next); lists.push(...d.items.filter(Boolean)); next = d.next; }
+    let page = "/me/playlists?limit=50", lists = [];
+    while (page && lists.length < 300) { const d = await sp(page); lists.push(...d.items.filter(Boolean)); page = d.next; }
     const mine = p => p.owner?.id === me.id || p.collaborative;
     lists.sort((a, b) => mine(b) - mine(a));
     view(`<section class="panel"><h2>Pick a playlist</h2>
