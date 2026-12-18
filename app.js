@@ -282,7 +282,7 @@ async function seekToStart() {
   if (player.currentTime > 0.01) { const s = waitFor(player, "seeked", 2000); player.currentTime = 0; await s; }
 }
 // sec = clip length in seconds; Infinity = play the whole preview on repeat
-async function playClip(sec) {
+async function playClip(sec, delay = 0) {   // delay: seconds before the song starts (precise audio only)
   stop();
   const my = playId, url = G?.songs[G.idx]?.previewUrl, full = !isFinite(sec);
   if (ctx?.state === "suspended") ctx.resume();
@@ -292,7 +292,8 @@ async function playClip(sec) {
     audioMode = "precise";
     src = ctx.createBufferSource(); src.buffer = buf; src.loop = full; src.connect(ctx.destination);
     src.onended = () => { if (my === playId) spinning(false); };
-    full ? src.start(0, 0) : src.start(0, 0, Math.min(sec, buf.duration));
+    const when = ctx.currentTime + delay;
+    full ? src.start(when, 0) : src.start(when, 0, Math.min(sec, buf.duration));
     spinning(true); showMode();
     return;
   }
@@ -414,10 +415,9 @@ function reveal(pts) {
     if (hear.textContent === "Pause") { stop(); hear.textContent = "Play"; }
     else { playClip(Infinity); hear.textContent = "Pause"; }
   });
-  // play the song on repeat until Next; after a right guess, let the chime ring first
-  const at = G.idx;
-  if (pts) { chime(); setTimeout(() => { if (G.idx === at && document.getElementById("next")) playClip(Infinity); }, 600); }
-  else playClip(Infinity);
+  // play the song on repeat until Next. Start it during the tap itself, since iPhones block sound started later.
+  if (pts) chime();
+  playClip(Infinity, pts ? 0.5 : 0);
   document.getElementById("next").addEventListener("click", () => {
     stop();
     if (++G.idx < G.songs.length) round(); else finish();
