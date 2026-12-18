@@ -58,6 +58,7 @@ The why: game nights with friends in the same room, with the TV as the centerpie
 - The QR opens `…/needle-drop/#join=CODE`. Typing the code on the home screen does the same.
 - The player enters a name and appears on the TV. Late joiners start at 0.
 - **Rejoining:** if a phone locks or the page closes, rejoining with the same name (case-insensitive) in the same room takes over that player and keeps their points. The phone also remembers its player in localStorage for a seamless reload. *(Proposed by Claude, accepted.)*
+- **No name stealing:** a new phone can take over a name only while that player is offline. The new phone sends a claim request, and the host (the referee) moves the player to the new sign-in. If the name's owner is still online, the joiner is asked to pick another name. *(Claude's call, from the builder check.)*
 
 ### A round
 - Each song starts at the 0.5s clip. Clip stages are the same as solo: 0.5, 1, 2, 4, 8, 16 seconds.
@@ -126,6 +127,10 @@ rooms/{CODE}/
 ```
 
 Security rules (owner pastes them into the Firebase console): everyone is signed in anonymously. Only the host's uid may write `state`, scores and `feed`. A player may write only their own player name/online flag and append guesses for the current song. Rooms are readable only by signed-in users who know the code.
+
+## Host reliability *(Claude's call, from the builder check)*
+- The game survives the host page reloading or crashing. The host saves the song list, the current song and clip stage, the scores it has judged, and the last guess it processed to localStorage. On reload it reopens the same room (Firebase keeps the same anonymous sign-in in the same browser) and judges any guesses that came in while it was away, in order.
+- The host screen asks the device to stay awake (Screen Wake Lock) while a party is running.
 
 ## Owner setup (one time, ~5 minutes)
 1. Create a free Firebase project and add a Web app.
