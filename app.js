@@ -6,6 +6,7 @@ const N = CFG.songsPerGame || 10;
 const COUNTRY = CFG.country || "US";
 const STAGES = [0.5, 1, 2, 4, 8, 16];          // clip length in seconds per try
 const POINTS = [100, 80, 60, 40, 20, 10];      // points for a correct guess at each try
+const MAXS = STAGES[STAGES.length - 1];
 const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, "");
 const app = document.getElementById("app");
 const player = document.getElementById("player");
@@ -19,11 +20,11 @@ const store = {
 };
 
 const RECORD = `<svg class="rec" viewBox="0 0 200 200" aria-hidden="true">
-  <circle cx="100" cy="100" r="99" fill="#0d0d1a"/>
+  <circle cx="100" cy="100" r="99" fill="#050507" stroke="#2c2c36" stroke-width="1.5"/>
   ${[92, 84, 77, 70, 63, 56, 49].map(r => `<circle cx="100" cy="100" r="${r}" fill="none" stroke="#25253a" stroke-width="1.2"/>`).join("")}
   <path d="M100 6 A94 94 0 0 1 188 70" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="10"/>
   <circle cx="100" cy="100" r="38" fill="var(--sun)"/>
-  <circle cx="100" cy="100" r="4" fill="var(--blue)"/>
+  <circle cx="100" cy="100" r="4" fill="var(--bg)"/>
 </svg>`;
 
 // ---------- text matching ----------
@@ -273,7 +274,12 @@ function stop() {
   playId++;
   cancelAnimationFrame(raf); clearTimeout(safety);
   try { src?.stop(); } catch {}
-  src = null; player.pause(); spinning(false);
+  src = null; player.pause(); spinning(false); head(0);
+}
+function head(sec) {   // moving playhead on the timeline while a clip plays
+  const h = document.getElementById("head"); if (!h) return;
+  h.style.transition = "none"; h.style.width = "0"; void h.offsetWidth;
+  if (sec) { h.style.transition = `width ${sec}s linear`; h.style.width = (sec / MAXS * 100) + "%"; }
 }
 let audioMode = "";
 const waitFor = (el, ev, ms) => new Promise(r => { const t = setTimeout(r, ms); el.addEventListener(ev, () => { clearTimeout(t); r(); }, { once: true }); });
@@ -294,7 +300,7 @@ async function playClip(sec, delay = 0) {   // delay: seconds before the song st
     src.onended = () => { if (my === playId) spinning(false); };
     const when = ctx.currentTime + delay;
     full ? src.start(when, 0) : src.start(when, 0, Math.min(sec, buf.duration));
-    spinning(true); showMode();
+    spinning(true); showMode(); if (!full) head(sec);
     return;
   }
   audioMode = "basic"; showMode();
@@ -310,6 +316,7 @@ async function playClip(sec, delay = 0) {   // delay: seconds before the song st
   }
   spinning(true);
   if (full) return;
+  head(sec);
   const tick = () => {
     if (my !== playId) return;
     if (player.currentTime >= sec || player.ended) return stop();
@@ -368,15 +375,22 @@ function round() {
 function drawRound() {
   const total = G.results.reduce((a, r) => a + r.pts, 0);
   view(`<section class="game">
-    <div class="meta"><span>Song ${G.idx + 1} of ${G.songs.length}</span><span>${total} pts</span></div>
-    <button id="play" class="spin-wrap big play" aria-label="Play ${STAGES[G.stage]} second clip">${RECORD}<span class="tri"></span></button>
-    <div class="stages">${STAGES.map((s, i) => `<span class="${i < G.stage ? "used" : i === G.stage ? "now" : ""}">${s}s</span>`).join("")}</div>
-    <p class="sub center">Tap the record to hear ${STAGES[G.stage]} second${STAGES[G.stage] === 1 ? "" : "s"} for ${POINTS[G.stage]} points.</p>
+    <div class="meta"><span>Song ${G.idx + 1} / ${G.songs.length}</span><span class="pts">${total} pts</span></div>
+    <div class="timeline" aria-hidden="true">
+      <i class="fill" style="width:${STAGES[G.stage] / MAXS * 100}%"></i><i id="head" class="head"></i>
+      ${STAGES.slice(0, -1).map(s => `<b style="left:${s / MAXS * 100}%"></b>`).join("")}
+    </div>
+    <p class="tl-label" style="--x:${Math.max(4, Math.min(96, STAGES[G.stage] / MAXS * 100))}%">${STAGES[G.stage]}s</p>
+    <div class="stage-row">
+      <button id="play" class="spin-wrap big play" aria-label="Play ${STAGES[G.stage]} second clip">${RECORD}<span class="tri"></span></button>
+    </div>
+    <p class="hint">Tap the record · ${POINTS[G.stage]} points if you get it now</p>
     <form id="gf" class="guess" autocomplete="off">
-      <input id="g" type="text" placeholder="Type the song title" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false">
-      <button class="btn">Guess</button>
+      <label class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        <input id="g" type="text" placeholder="Name that song" aria-label="Song title" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button class="go" aria-label="Guess">→</button></label>
+      <button id="skip" type="button" class="btn ghost skip">${G.stage < STAGES.length - 1 ? `Skip +${STAGES[G.stage + 1] - STAGES[G.stage]}s` : "Give up"}</button>
     </form>
-    <div class="row center"><button id="skip" class="btn ghost">${G.stage < STAGES.length - 1 ? `Skip, hear ${STAGES[G.stage + 1]}s` : "Give up"}</button></div>
     <ul class="tries">${G.tries.map(t => `<li>✕ ${esc(t)}</li>`).join("")}</ul>
     <p id="mode" class="mode">${audioMode === "precise" ? "Precise audio" : audioMode === "basic" ? "Basic audio" : ""}</p>
   </section>`);
