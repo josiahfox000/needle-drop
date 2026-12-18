@@ -275,31 +275,60 @@ function stop() {
   try { src?.stop(); } catch {}
   src = null; player.pause(); spinning(false);
 }
+let audioMode = "";
+const waitFor = (el, ev, ms) => new Promise(r => { const t = setTimeout(r, ms); el.addEventListener(ev, () => { clearTimeout(t); r(); }, { once: true }); });
+async function seekToStart() {
+  if (player.readyState < 1) await waitFor(player, "loadedmetadata", 5000);
+  if (player.currentTime > 0.01) { const s = waitFor(player, "seeked", 2000); player.currentTime = 0; await s; }
+}
+// sec = clip length in seconds; Infinity = play the whole preview on repeat
 async function playClip(sec) {
   stop();
-  const my = playId, url = G?.songs[G.idx]?.previewUrl;
+  const my = playId, url = G?.songs[G.idx]?.previewUrl, full = !isFinite(sec);
   if (ctx?.state === "suspended") ctx.resume();
   const buf = await loadBuf(url);
   if (my !== playId) return;                       // something else started since
   if (buf) {
-    src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+    audioMode = "precise";
+    src = ctx.createBufferSource(); src.buffer = buf; src.loop = full; src.connect(ctx.destination);
     src.onended = () => { if (my === playId) spinning(false); };
-    src.start(0, 0, Math.min(sec, buf.duration));
-    spinning(true);
+    full ? src.start(0, 0) : src.start(0, 0, Math.min(sec, buf.duration));
+    spinning(true); showMode();
     return;
   }
-  player.currentTime = 0;
-  player.play().then(() => {
-    if (my !== playId) return player.pause();
-    spinning(true);
-    const tick = () => {
-      if (my !== playId) return;
-      if (player.currentTime >= sec || player.ended) return stop();
-      raf = requestAnimationFrame(tick);
-    };
+  audioMode = "basic"; showMode();
+  player.loop = full;
+  await seekToStart();
+  if (my !== playId) return;
+  try { await player.play(); } catch { return spinning(false); }
+  if (my !== playId) return player.pause();
+  if (player.currentTime > 0.3) {                  // the phone ignored the rewind: rewind again
+    player.pause(); await seekToStart();
+    if (my !== playId) return;
+    try { await player.play(); } catch { return spinning(false); }
+  }
+  spinning(true);
+  if (full) return;
+  const tick = () => {
+    if (my !== playId) return;
+    if (player.currentTime >= sec || player.ended) return stop();
     raf = requestAnimationFrame(tick);
-    safety = setTimeout(() => { if (my === playId) stop(); }, sec * 1000 + 2500);
-  }).catch(() => spinning(false));
+  };
+  raf = requestAnimationFrame(tick);
+  safety = setTimeout(() => { if (my === playId) stop(); }, sec * 1000 + 2500);
+}
+function showMode() { const m = document.getElementById("mode"); if (m) m.textContent = audioMode === "precise" ? "Precise audio" : "Basic audio"; }
+function chime() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  [[784, 0], [1175, 0.11], [1568, 0.22]].forEach(([f, d]) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "triangle"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + d);
+    g.gain.exponentialRampToValueAtTime(0.3, t + d + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.5);
+    o.connect(g).connect(ctx.destination); o.start(t + d); o.stop(t + d + 0.55);
+  });
 }
 
 async function startGame(code) {
@@ -348,6 +377,7 @@ function drawRound() {
     </form>
     <div class="row center"><button id="skip" class="btn ghost">${G.stage < STAGES.length - 1 ? `Skip, hear ${STAGES[G.stage + 1]}s` : "Give up"}</button></div>
     <ul class="tries">${G.tries.map(t => `<li>✕ ${esc(t)}</li>`).join("")}</ul>
+    <p id="mode" class="mode">${audioMode === "precise" ? "Precise audio" : audioMode === "basic" ? "Basic audio" : ""}</p>
   </section>`);
   document.getElementById("play").addEventListener("click", () => playClip(STAGES[G.stage]));
   document.getElementById("skip").addEventListener("click", () => miss(null));
@@ -375,11 +405,19 @@ function reveal(pts) {
     ${art ? `<img class="art" src="${esc(art)}" alt="">` : ""}
     <h2>${esc(s.trackName)}</h2><p class="sub">${esc(s.artistName)}</p>
     <div class="row center">
-      <button id="hear" class="btn ghost">Hear more</button>
+      <button id="hear" class="btn ghost">Pause</button>
       <button id="next" class="btn">${G.idx < G.songs.length - 1 ? "Next song" : "See score"}</button>
     </div>
     <a class="apple" href="${esc(s.trackViewUrl)}" target="_blank" rel="noopener">Listen on Apple Music</a></section>`);
-  document.getElementById("hear").addEventListener("click", () => playClip(30));
+  const hear = document.getElementById("hear");
+  hear.addEventListener("click", () => {
+    if (hear.textContent === "Pause") { stop(); hear.textContent = "Play"; }
+    else { playClip(Infinity); hear.textContent = "Pause"; }
+  });
+  // play the song on repeat until Next; after a right guess, let the chime ring first
+  const at = G.idx;
+  if (pts) { chime(); setTimeout(() => { if (G.idx === at && document.getElementById("next")) playClip(Infinity); }, 600); }
+  else playClip(Infinity);
   document.getElementById("next").addEventListener("click", () => {
     stop();
     if (++G.idx < G.songs.length) round(); else finish();

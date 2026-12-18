@@ -64,3 +64,4 @@ label{display:block;font-weight:800;margin:14px 0 6px}
 .bar{height:14px;background:var(--blue);border-radius:8px;overflow:hidden;border:2px solid var(--ink)}
 .bar i{display:block;height:100%;width:0;background:var(--sun);transition:width .4s}
 @media(prefers-reduced-motion:reduce){.rec,.spinning .rec{animation:none!important}}
+.mode{text-align:center;font-size:13px;opacity:.55;margin-top:18px}
