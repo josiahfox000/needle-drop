@@ -1,1 +1,35 @@
-/* juice styles */
+/* juice: note bursts, flashes, streaks, the phone's winning rider */
+.juice-burst{position:fixed;width:0;height:0;z-index:60;pointer-events:none}
+.juice-burst .note{position:absolute;left:0;top:0;display:block;margin:0;padding:0;border:0;border-radius:0;background:no-repeat center/100% 100%;image-rendering:pixelated;transform:translate(-50%,-50%);will-change:transform,opacity;filter:drop-shadow(0 0 6px rgba(255,210,63,.45))}
+.flash{position:fixed;inset:0;z-index:59;pointer-events:none;opacity:0;mix-blend-mode:screen;animation:juice-flash .5s ease-out both}
+@keyframes juice-flash{0%{opacity:.75}100%{opacity:0}}
+.juice-shake{animation:shake .4s}
+
+/* square album art so the burst starts from its middle before the image loads */
+.reveal .art{aspect-ratio:1/1;object-fit:cover}
+
+/* solo reveal: the points verdict hits harder, the running total rolls up, the streak badge pops */
+.reveal.win .verdict{font-size:clamp(34px,9vw,46px);text-shadow:0 0 28px var(--glow),0 3px 0 #8a6a00;animation:juice-verdict .75s cubic-bezier(.2,1.7,.4,1) both}
+@keyframes juice-verdict{0%{opacity:0;transform:scale(.3) rotate(-6deg)}55%{opacity:1;transform:scale(1.3) rotate(2deg)}75%{transform:scale(.95)}100%{transform:scale(1)}}
+.tally{margin:-.2em 0 .5em;color:var(--mute);font-weight:800;font-size:14px;letter-spacing:.04em;text-transform:uppercase}
+.tally b{color:var(--ink);font:20px "Archivo Black",Impact,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums}
+.streak{display:inline-block;margin:0 0 12px;padding:6px 14px;border-radius:999px;background:linear-gradient(180deg,#ff8a3d,#ff4d2e);color:#fff;font:15px "Archivo Black",Impact,sans-serif;box-shadow:0 0 22px rgba(255,110,50,.5),0 3px 0 #8f2410;animation:juice-streak .6s cubic-bezier(.2,1.8,.4,1) .35s both}
+@keyframes juice-streak{0%{opacity:0;transform:scale(.2) translateY(10px)}60%{opacity:1;transform:scale(1.25)}100%{transform:scale(1)}}
+
+/* party phone: your rider flies in and does a loop-the-loop */
+.loop-stage{position:relative;display:flex;justify-content:center;margin:-4px 0 6px;pointer-events:none;z-index:5}
+.loop-rider{transform-origin:50% 20%;animation:juice-loop 1.8s cubic-bezier(.45,0,.3,1) .15s both}
+.loop-bob{animation:bob 1.2s ease-in-out 2s infinite}
+.loop-rider canvas{display:block;image-rendering:pixelated;filter:drop-shadow(0 4px 10px rgba(0,0,0,.5))}
+.loop-frames{display:grid}
+.loop-frames canvas{grid-area:1/1;visibility:hidden;animation:juice-frame .48s steps(1) infinite}
+.loop-frames canvas:nth-child(1){visibility:visible}
+.loop-frames canvas:nth-child(2){animation-delay:.12s}.loop-frames canvas:nth-child(3){animation-delay:.24s}.loop-frames canvas:nth-child(4){animation-delay:.36s}
+@keyframes juice-frame{0%{visibility:visible}25%,100%{visibility:hidden}}
+@keyframes juice-loop{0%{transform:translateX(-110vw) rotate(0)}28%{transform:translateX(0) rotate(0) scale(1)}56%{transform:translateX(0) rotate(-180deg) scale(.85)}85%{transform:translateX(0) rotate(-360deg) scale(1)}92%{transform:translateX(0) rotate(-360deg) scale(1.08)}100%{transform:translateX(0) rotate(-360deg) scale(1)}}
+.pad .result.lose .verdict.juice-other{animation:juice-other .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes juice-other{0%{opacity:0;transform:translateY(-8px) scale(.8)}100%{opacity:1;transform:none}}
+
+@media(prefers-reduced-motion:reduce){
+  .loop-frames canvas{visibility:hidden}.loop-frames canvas:nth-child(1){visibility:visible}
+}

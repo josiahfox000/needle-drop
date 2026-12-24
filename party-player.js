@@ -106,11 +106,29 @@ function result(s) {
   const w = s.winner, mine = w?.pid === P.pid, a = s.answer || {};
   ND.view(`<section class="pad"><p class="kicker">Party ${esc(P.code)} · Song ${s.song + 1} / ${s.total}</p>${header()}
     <div class="result reveal ${mine ? "win" : "lose"}">
-      <p class="verdict">${mine ? `You got it! +${w.pts}` : w ? `${esc(w.name)} got it` : "Nobody got it"}</p>
+      ${mine ? `<div class="loop-stage"><div class="loop-rider"><div class="loop-bob"><div id="myloop" class="loop-frames"></div></div></div></div>` : ""}
+      <p class="verdict ${w && !mine ? "juice-other" : ""}">${mine ? `You got it! +${w.pts}` : w ? `${esc(w.name)} got it` : "Nobody got it"}</p>
       ${mine ? `<div class="art-wrap"><span class="ring"></span>${Array.from({ length: 10 }, (_, i) => `<span class="spark" style="--a:${i * 36}deg;--d:${(i % 3) * 60}ms"></span>`).join("")}${a.art ? `<img class="art" src="${esc(a.art)}" alt="">` : ""}</div>` : ""}
       <h2>${esc(a.title)}</h2><p class="sub">${esc(a.artist)}</p>
       <p class="status">Next song when the host is ready.</p>
     </div></section>`);
+  // Juice: your own win gets the flash, notes, jingle and your rider looping; someone else's gets a quiet little burst.
+  // Only once per song, so a redraw (won → revealed, rejoin) doesn't replay it.
+  try {
+    const J = window.NDJuice, S = window.NDSprites, first = w && P.cheered !== s.song;
+    if (w) P.cheered = s.song;
+    if (mine && S) {
+      const look = S.normalizeLook(P.players[P.pid]?.look || S.randomLook(P.pid));
+      document.getElementById("myloop")?.append(...[0, 1, 2, 3].map(frame => S.riderCanvas(look, { scale: 6, frame })));
+    }
+    if (!first || !J) return;
+    if (mine) {
+      J.flash();
+      J.jingle("win", { pitch: 1 + (w.pts || 0) / 200 });
+      const from = document.querySelector(".pad .art-wrap img") ? ".pad .art-wrap" : ".loop-stage";
+      setTimeout(() => { const el = document.querySelector(from); if (el) J.notes(el, { count: 22 }); }, 150);
+    } else J.notes(document.querySelector(".pad .verdict"), { count: 6 });
+  } catch {}
 }
 function finalPlace() {
   const r = rank();
