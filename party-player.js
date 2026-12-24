@@ -146,10 +146,10 @@ function result(s) {
       <p class="status">Next song when the host is ready.</p>
     </div></section>`);
   // Juice: your own win gets the flash, notes, jingle and your rider looping; someone else's gets a quiet little burst.
-  // Only once per song, so a redraw (won → revealed, rejoin) doesn't replay it.
+  // Only once per song, so a redraw (won → revealed, rejoin) doesn't replay it. Kept per party on the phone: a reload too.
   try {
-    const J = window.NDJuice, S = window.NDSprites, first = w && P.cheered !== s.song;
-    if (w) P.cheered = s.song;
+    const J = window.NDJuice, S = window.NDSprites, ck = "nd_cheer_" + P.code, tag = `${P.pid}:${s.song}`, first = w && ND.store.get(ck) !== tag;
+    if (w) ND.store.set(ck, tag);
     if (mine && S) {
       const look = S.normalizeLook(P.players[P.pid]?.look || S.randomLook(P.pid));
       document.getElementById("myloop")?.append(...[0, 1, 2, 3].map(frame => S.riderCanvas(look, { scale: 6, frame })));

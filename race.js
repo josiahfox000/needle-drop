@@ -134,7 +134,7 @@ function create(container, { total = 10 } = {}) {
   function pop(l, text, cls) {
     const p = el("div", "pop " + cls, fx);
     p.textContent = text;
-    p.style.left = (l.tx + riderW(l) / 2) + "px"; p.style.top = (l.ty + laneH * 0.1) + "px";
+    p.style.left = (l.tx + riderW(l) / 2) + "px"; p.style.top = Math.max(l.ty + laneH * 0.1, 32) + "px";   // the top lane's pop rises ~30px: keep it inside the track
     later(() => p.remove(), 1300);
   }
   function puff(l) {

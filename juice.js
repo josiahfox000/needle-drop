@@ -5,14 +5,14 @@ const calm = () => { try { return matchMedia("(prefers-reduced-motion: reduce)")
 
 // ---------- audio ----------
 // Share app.js's AudioContext (it's the one the iPhone unlocked inside a tap). Pages without one (party phones)
-// get it made on the first tap, through ND.initAudio, so the win jingle isn't silent later.
+// get their own, made on the first tap so the win jingle isn't silent later. Not through ND.initAudio: that sets
+// the iPhone audio session to "playback" (ignores the ringer switch, stops the phone's own music), which is for the TV.
 let own = null;
 function audio(make) {
   try {
     const shared = window.ND?.audioCtx?.();
     if (shared) return shared;
     if (!make) return own;
-    if (window.ND?.initAudio) { window.ND.initAudio(); const c = window.ND.audioCtx?.(); if (c) return c; }
     const AC = window.AudioContext || window.webkitAudioContext;
     return own ||= AC ? new AC() : null;
   } catch { return null; }

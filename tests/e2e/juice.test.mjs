@@ -18,6 +18,7 @@ async function game(opts = {}) {
   const ctx = await b.newContext(opts.reducedMotion ? { reducedMotion: opts.reducedMotion } : {});
   const p = await ctx.newPage(), errs = [];
   p.on("pageerror", e => errs.push(e.message));
+  if (opts.init) await p.addInitScript(opts.init);
   if (opts.audio === false) await p.addInitScript(() => { delete window.AudioContext; delete window.webkitAudioContext; });
   await mockItunes(p, srv.url, TRACKS);
   await p.goto(srv.url + "#g=" + gameCode({ n: "T", i: TRACKS.map(t => t.trackId) }));
@@ -136,5 +137,31 @@ test("juice: rollNumber counts up and lands exactly on the target", async () => 
     }));
     assert.ok(+mid > 0 && +mid < 1234, "mid-roll value " + mid);
     await p.waitForFunction(() => document.getElementById("rn").textContent === "1234", null, { timeout: 1500 });
+  } finally { await close(); }
+});
+
+test("juice: after a right answer the song still starts (looping, after the jingle) and there's no chime on top", async () => {
+  const { p, errs, close } = await game({ init: () => {
+    window.__starts = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when = 0, ...a) { window.__starts.push({ loop: this.loop, wait: when - this.context.currentTime }); return start.call(this, when, ...a); };
+  } });
+  try {
+    await p.evaluate(() => { window.__chimes = 0; const c = ND.chime; ND.chime = () => { window.__chimes++; return c(); }; });
+    await guess(p, "nope");
+    await guess(p, "song a");
+    assert.equal((await p.textContent(".verdict")).trim(), "+80 points");
+    await p.waitForFunction(() => window.__starts.some(s => s.loop), null, { timeout: 3000 });
+    const song = await p.evaluate(() => window.__starts.find(s => s.loop));
+    assert.ok(song.wait > 0.3, `song waits for the jingle: ${song.wait}`);
+    assert.equal(await p.evaluate(() => window.__chimes), 0);
+    assert.deepEqual(await p.evaluate(() => window.__jingles.map(j => j[0])), ["bonk", "win"]);
+    // second right answer in a row: streak, and the song starts again
+    await p.click("#next");
+    await p.evaluate(() => { window.__starts = []; });
+    await guess(p, "song b");
+    assert.match(await p.textContent(".streak"), /2 in a row/);
+    await p.waitForFunction(() => window.__starts.some(s => s.loop), null, { timeout: 3000 });
+    assert.deepEqual(errs, []);
   } finally { await close(); }
 });

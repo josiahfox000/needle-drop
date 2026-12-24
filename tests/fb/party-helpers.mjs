@@ -18,9 +18,10 @@ export async function setup() {
   const srv = await serve({ "/config.js": config });
   const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const errors = [];
-  // Each new context = its own phone (own sign-in + storage). Pass a context to open another tab on the same device.
+  // Each new context = its own phone (own sign-in + storage). Pass a context to open another tab on the same device,
+  // or plain context options (e.g. a viewport or a device to emulate) for a new phone set up that way.
   async function page(ctx) {
-    if (!ctx) { ctx = await browser.newContext(); await routes(ctx); }
+    if (!ctx?.newPage) { ctx = await browser.newContext(ctx || {}); await routes(ctx); }
     const p = await ctx.newPage();
     p.on("pageerror", e => errors.push(e.message));
     return p;

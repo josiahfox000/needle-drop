@@ -140,3 +140,21 @@ test("destroy() stops the animation loop and clears the box", async () => {
   assert.deepEqual(errs, []);
   await p.close();
 });
+
+test("the leader's +pop stays inside the track (not clipped off the top)", async () => {
+  const { p, errs } = await open();
+  await p.evaluate(() => { document.getElementById("c").style.height = 3 * 72 + 20 + "px"; });   // lanes fill the box, like on the TV
+  await p.evaluate(P => race.update(P), { a: P("Ann", 100), b: P("Bo", 50), c: P("Cy", 0) });
+  await p.waitForTimeout(300);
+  await p.evaluate(() => race.boost("a", 100));
+  // walk the pop's animation and find the highest it ever goes
+  const top = await p.evaluate(() => {
+    const pop = document.querySelector(".pop.up"), a = pop.getAnimations()[0], box = document.querySelector(".race").getBoundingClientRect();
+    a.pause(); let min = Infinity;
+    for (let t = 0; t <= a.effect.getComputedTiming().duration * 0.75; t += 30) { a.currentTime = t; min = Math.min(min, pop.getBoundingClientRect().top - box.top); }
+    return min;
+  });
+  assert.ok(top >= 0, `pop rises ${-top}px above the track`);
+  assert.deepEqual(errs, []);
+  await p.close();
+});
