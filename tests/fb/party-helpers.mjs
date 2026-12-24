@@ -50,10 +50,17 @@ export async function hostToLobby(p, url, count = 10) {
   return (await p.textContent("#roomcode")).trim();
 }
 
-export async function joinAs(page, url, code, name) {
+// Phone: type a name, then finish the rider picker if it shows (a seat that already has a rider skips it).
+// pick(page) runs on the picker before "Let's ride".
+export async function joinAs(page, url, code, name, { pick } = {}) {
   await page.goto(`${url}#join=${code}`);
   await page.fill("#nick", name);
   await page.click("#joinbtn");
+  const got = await page.waitForSelector("#ready, .pad, .note", { timeout: 15000 }).catch(() => null);
+  if (got && (await got.getAttribute("id")) === "ready") {
+    if (pick) await pick(page);
+    await page.click("#ready");
+  }
 }
 // The host keeps the answers; tests read them from its saved party.
 export const answer = (host, code) => host.evaluate(c => {

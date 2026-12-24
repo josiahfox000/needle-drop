@@ -69,3 +69,19 @@ test("rules: anyone signed in can read a room; signed-out cannot", async () => {
   await assertSucceeds(room("u7").once("value"));
   await assertFails(env.unauthenticatedContext().database().ref("rooms/" + C).once("value"));
 });
+const LOOK = { skin: 1, hair: 2, hairColor: 7, outfit: 3, outfitColor: 4, acc: 5, inst: 9 };
+test("rules: player can write own look, not someone else's; host can fix it", async () => {
+  await assertSucceeds(room("u1").child("players/p1/look").set(LOOK));
+  await assertFails(room("u1").child("players/p2/look").set(LOOK));
+  await assertFails(room("u9").child("players/p1/look").set(LOOK));
+  await assertSucceeds(room("host").child("players/p2/look").set({ ...LOOK, inst: 0 }));
+});
+test("rules: look must be exactly the 7 whole-number fields in range", async () => {
+  const bad = [{ ...LOOK, extra: 1 }, { ...LOOK, inst: 10 }, { ...LOOK, skin: -1 }, { ...LOOK, hair: 6 }, { ...LOOK, hairColor: 8 },
+    { ...LOOK, outfit: 4 }, { ...LOOK, outfitColor: 8 }, { ...LOOK, acc: 6 }, { ...LOOK, inst: 1.5 }, { ...LOOK, skin: "1" }];
+  const { acc, ...missing } = LOOK; bad.push(missing);
+  for (const l of bad) await assertFails(room("u1").child("players/p1/look").set(l));
+  await assertFails(room("host").child("players/p1/look").set({ ...LOOK, inst: 12 }));
+  await assertFails(room("u1").child("players/p1/look/inst").set(11));
+  await assertSucceeds(room("u1").child("players/p1/look").set({ skin: 0, hair: 0, hairColor: 0, outfit: 0, outfitColor: 0, acc: 0, inst: 0 }));
+});

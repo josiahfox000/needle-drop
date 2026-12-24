@@ -15,7 +15,7 @@ async function join(code) {
   if (!(await relay.roomExists(code).catch(() => false))) return ND.home(`Couldn't find party ${code}. Check the code on the TV.`);
   leave();
   P = { code, relay, pid: null, name: "", state: null, players: {}, mine: [], offs: [] };
-  P.offs.push(relay.onPlayers(code, p => { P.players = p; if (!seatLost()) update(); }));
+  P.offs.push(relay.onPlayers(code, p => { P.players = p; P.picker?.setTaken(taken()); if (!seatLost()) update(); }));
   const saved = ND.store.get(saveKey(code));
   if (saved?.pid) {   // same phone coming back: take its seat straight away
     const players = await new Promise(res => { const off = relay.onPlayers(code, p => { off(); res(p); }); });
@@ -38,7 +38,30 @@ function nameForm(name, msg) {
     try { pid = await P.relay.claim(P.code, nick); }
     catch { return nameForm(nick, "The host didn't answer. Is the party still open on the TV?"); }
     if (pid === "taken") return nameForm("", "That name's taken. Pick another.");
-    enter(pid, nick);
+    pick(pid, nick);
+  });
+}
+
+// ---------- build your rider (once per seat; a seat that has a rider already skips it) ----------
+const LOOK_KEY = "nd_look";
+function taken(pid = P.picking) {   // { inst: owner name } for everyone else's rider
+  const t = {};
+  for (const [id, p] of Object.entries(P.players)) if (id !== pid && Number.isInteger(p.look?.inst)) t[p.look.inst] ??= p.name;
+  return t;
+}
+function pick(pid, nick) {
+  if (P.players[pid]?.look) return enter(pid, nick);
+  const S = window.NDSprites, saved = ND.store.get(LOOK_KEY);
+  P.picking = pid;
+  ND.view(`<section class="pick"><p class="kicker">Party ${esc(P.code)} · Hi ${esc(nick)}!</p><div id="picker"></div></section>`);
+  P.picker = window.NDPicker.open(document.getElementById("picker"), {
+    look: saved ? S.normalizeLook(saved) : S.randomLook(), taken: taken(pid),
+    async onDone(look) {
+      P.picker = null; P.picking = null;
+      ND.store.set(LOOK_KEY, look);
+      try { await P.relay.setLook(P.code, pid, look); } catch {}
+      enter(pid, nick);
+    }
   });
 }
 
@@ -75,9 +98,19 @@ function leave() { P?.offs.forEach(off => off()); P = null; }
 // ---------- screens ----------
 const me = () => P.players[P.pid] || {};
 const rank = () => standings(P.players).find(r => r.pid === P.pid);
+// Your rider as the host has it (it may move you to a free instrument); random until the phone has written one.
+const myLook = () => { const S = window.NDSprites, l = me().look; return l ? S.normalizeLook(l) : S.randomLook(P.pid); };
+function drawMe() {
+  const c = document.getElementById("myrider"); if (!c) return;
+  const l = myLook(), key = JSON.stringify(l);
+  if (c.dataset.look === key) return;
+  window.NDSprites.drawRider(c, l, { scale: 2 });
+  c.dataset.look = key; c.dataset.inst = l.inst;
+}
 function header() {
   const r = rank();
-  return `<div class="who"><b>${esc(P.name)}</b><span><span id="score">${me().score ?? 0}</span> pts · <span id="rank">${r ? K.ord(r.place) : ""}</span></span></div>`;
+  queueMicrotask(drawMe);   // runs right after the screen is in the page
+  return `<div class="who"><div class="me"><canvas id="myrider" class="rider" role="img" aria-label="Your rider"></canvas><b>${esc(P.name)}</b></div><span><span id="score">${me().score ?? 0}</span> pts · <span id="rank">${r ? K.ord(r.place) : ""}</span></span></div>`;
 }
 function draw() {
   const s = P.state || { phase: "lobby" };
@@ -138,6 +171,7 @@ function finalPlace() {
 }
 function update() {   // refresh numbers without redrawing (keeps what they're typing)
   if (!P?.pid) return;
+  drawMe();
   const sc = document.getElementById("score"); if (sc) sc.textContent = me().score ?? 0;
   const rk = document.getElementById("rank"), r = rank(); if (rk) rk.textContent = r ? K.ord(r.place) : "";
   const mw = document.getElementById("mywrong"); if (mw) mw.innerHTML = wrongs();

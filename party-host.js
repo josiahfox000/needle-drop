@@ -92,7 +92,7 @@ async function hostResume(code) {
 // ---------- live data ----------
 function listen() {
   const { relay, code } = H;
-  H.offs.push(relay.onPlayers(code, p => { H.players = p; for (const id in p) if (!(id in H.scores)) H.scores[id] = p[id].score || 0; live(); }));
+  H.offs.push(relay.onPlayers(code, p => { H.players = p; for (const id in p) if (!(id in H.scores)) H.scores[id] = p[id].score || 0; fixInstruments(); live(); }));
   H.offs.push(relay.onClaims(code, serial(onClaim)));
   H.offs.push(relay.onFeed(code, (k, f) => { H.feed.unshift(f); H.feed.length = Math.min(H.feed.length, 30); live(true); }));
   watchGuesses();
@@ -107,6 +107,18 @@ function watchGuesses() {   // listen to the current song's guesses only
   offGuesses?.();
   const song = guessSong = H.ref.state.song;
   offGuesses = H.relay.onGuesses(H.code, song, serial((k, g) => onGuess(k, g, song)));
+}
+
+// One rider per instrument: if two phones grabbed the same one, the later joiner moves to the lowest free one.
+function fixInstruments() {
+  const ps = Object.fromEntries(Object.entries(H.players).map(([id, p]) => [id, { ...p }]));
+  const order = Object.keys(ps).filter(id => ps[id].look).sort((a, b) => (ps[a].joinedAt || 0) - (ps[b].joinedAt || 0) || (a < b ? -1 : 1));
+  for (const id of order) {
+    const inst = window.NDReferee.assignInstrument(ps, id, ps[id].look.inst);
+    if (inst === ps[id].look.inst) continue;
+    ps[id].look = { ...ps[id].look, inst };
+    H.relay.setLook(H.code, id, ps[id].look).catch(() => {});
+  }
 }
 
 async function onClaim(key, c) {

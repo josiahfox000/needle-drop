@@ -41,7 +41,9 @@ test("two phones claiming the same name at once: one gets taken", async () => {
   await Promise.all([a.click("#joinbtn"), b.click("#joinbtn")]);
   const seen = await Promise.race([a.waitForSelector("text=That name's taken", T).then(() => "a"), b.waitForSelector("text=That name's taken", T).then(() => "b")]);
   assert.ok(seen);
-  await (seen === "a" ? b : a).waitForSelector("text=Waiting for the host", T);
+  const winner = seen === "a" ? b : a;
+  await winner.click("#ready", T);
+  await winner.waitForSelector("text=Waiting for the host", T);
 });
 
 test("phone goes back to the name form when its seat is taken over", async () => {

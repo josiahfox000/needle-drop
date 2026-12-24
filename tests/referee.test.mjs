@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 const req = createRequire(import.meta.url);
 const { isMatch } = req("../match.js");
-const { createReferee, restoreReferee, resolveClaim, standings } = req("../referee.js");
+const { createReferee, restoreReferee, resolveClaim, standings, assignInstrument } = req("../referee.js");
 
 const STAGES = [0.5, 1, 2, 4, 8, 16], POINTS = [100, 80, 60, 40, 20, 10];
 const make = () => createReferee({ songs: [{ title: "Toxic" }, { title: "Hey Jude" }], stages: STAGES, points: POINTS, penalty: 25, isMatch });
@@ -99,4 +99,28 @@ test("judge: winner keeps the name for the TV", () => {
   assert.deepEqual(r.state.winner, { pid: "p1", name: "Chloe", pts: 100 });
   const r2 = restoreReferee(JSON.parse(JSON.stringify(r.snapshot())), { isMatch });
   assert.equal(r2.state.winner.name, "Chloe");
+});
+
+const rider = (inst, joinedAt) => ({ name: "x", joinedAt, look: { skin: 0, hair: 0, hairColor: 0, outfit: 0, outfitColor: 0, acc: 0, inst } });
+test("assignInstrument: free instrument → wanted", () => {
+  assert.equal(assignInstrument({ a: rider(2, 1), b: rider(5, 2) }, "b", 5), 5);
+  assert.equal(assignInstrument({ a: rider(2, 1) }, "b", 7), 7);
+});
+test("assignInstrument: taken by an earlier joiner → lowest free", () => {
+  assert.equal(assignInstrument({ a: rider(0, 1), b: rider(0, 2), c: rider(1, 3) }, "b", 0), 2);
+});
+test("assignInstrument: the earlier joiner keeps it", () => {
+  assert.equal(assignInstrument({ a: rider(0, 1), b: rider(0, 2) }, "a", 0), 0);
+});
+test("assignInstrument: same joinedAt → lower pid wins", () => {
+  assert.equal(assignInstrument({ a: rider(4, 5), b: rider(4, 5) }, "a", 4), 4);
+  assert.equal(assignInstrument({ a: rider(4, 5), b: rider(4, 5) }, "b", 4), 0);
+});
+test("assignInstrument: players without a look don't hold anything", () => {
+  assert.equal(assignInstrument({ a: { name: "a", joinedAt: 1 }, b: rider(0, 2) }, "b", 0), 0);
+});
+test("assignInstrument: all 10 taken → wanted (duplicates allowed)", () => {
+  const ps = {}; for (let i = 0; i < 10; i++) ps["p" + i] = rider(i, i);
+  ps.late = rider(3, 99);
+  assert.equal(assignInstrument(ps, "late", 3), 3);
 });

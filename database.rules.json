@@ -30,6 +30,18 @@
             "online": {
               ".write": "auth != null && data.parent().child('uid').val() === auth.uid",
               ".validate": "newData.isBoolean()"
+            },
+            "look": {
+              ".write": "auth != null && data.parent().child('uid').val() === auth.uid",
+              ".validate": "newData.hasChildren(['skin', 'hair', 'hairColor', 'outfit', 'outfitColor', 'acc', 'inst'])",
+              "skin": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 5" },
+              "hair": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 5" },
+              "hairColor": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 7" },
+              "outfit": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 3" },
+              "outfitColor": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 7" },
+              "acc": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 5" },
+              "inst": { ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 9" },
+              "$other": { ".validate": false }
             }
           }
         },
