@@ -92,7 +92,7 @@ async function hostResume(code) {
 // ---------- live data ----------
 function listen() {
   const { relay, code } = H;
-  H.offs.push(relay.onPlayers(code, p => { H.players = p; for (const id in p) if (!(id in H.scores)) H.scores[id] = p[id].score || 0; live(); }));
+  H.offs.push(relay.onPlayers(code, p => { H.players = p; for (const id in p) if (!(id in H.scores)) H.scores[id] = p[id].score || 0; fixInstruments(); live(); }));
   H.offs.push(relay.onClaims(code, serial(onClaim)));
   H.offs.push(relay.onFeed(code, (k, f) => { H.feed.unshift(f); H.feed.length = Math.min(H.feed.length, 30); live(true); }));
   watchGuesses();
@@ -107,6 +107,18 @@ function watchGuesses() {   // listen to the current song's guesses only
   offGuesses?.();
   const song = guessSong = H.ref.state.song;
   offGuesses = H.relay.onGuesses(H.code, song, serial((k, g) => onGuess(k, g, song)));
+}
+
+// One rider per instrument: if two phones grabbed the same one, the later joiner moves to the lowest free one.
+function fixInstruments() {
+  const ps = Object.fromEntries(Object.entries(H.players).map(([id, p]) => [id, { ...p }]));
+  const order = Object.keys(ps).filter(id => ps[id].look).sort((a, b) => (ps[a].joinedAt || 0) - (ps[b].joinedAt || 0) || (a < b ? -1 : 1));
+  for (const id of order) {
+    const inst = window.NDReferee.assignInstrument(ps, id, ps[id].look.inst);
+    if (inst === ps[id].look.inst) continue;
+    ps[id].look = { ...ps[id].look, inst };
+    H.relay.setLook(H.code, id, ps[id].look).catch(() => {});
+  }
 }
 
 async function onClaim(key, c) {
@@ -133,6 +145,7 @@ async function onGuess(key, g, forSong) {
   if (res.type === "ignored") return;
   if (res.type === "wrong") {
     H.scores[g.pid] = (H.scores[g.pid] || 0) + res.delta; save();
+    raceNow()?.update(racePlayers()); raceNow()?.stumble(g.pid, res.delta); window.NDJuice.jingle("bonk");
     await H.relay.setScore(H.code, g.pid, H.scores[g.pid]);
     await H.relay.pushFeed(H.code, { pid: g.pid, name, text: String(g.text).slice(0, 80), delta: res.delta, song: forSong });
     return;
@@ -141,7 +154,8 @@ async function onGuess(key, g, forSong) {
   await H.relay.setScore(H.code, g.pid, H.scores[g.pid]);
   await pushState();
   render();
-  ND.chime();
+  raceNow()?.boost(g.pid, res.pts);
+  window.NDJuice.jingle("win", { pitch: 1 + res.pts / 200 }); window.NDJuice.shake();
   ND.playClip(Infinity, 0.5, song().url);
 }
 
@@ -171,6 +185,32 @@ function board() {
   return rows.length ? rows.map(r => `<li class="${H.players[r.pid]?.online ? "" : "off"}"><span>${r.place}</span><b>${esc(r.name)}</b><i>${r.score}</i></li>`).join("")
     : `<li class="empty">Waiting for players…</li>`;
 }
+// The race: one instance kept across screen redraws (positions come from scores, so a reload redraws it in place).
+let R = null;   // { h, total, box, race }
+const lookOf = (pid, l) => l && typeof l === "object" ? NDSprites.normalizeLook(l) : NDSprites.randomLook(pid);
+function racePlayers() {
+  return Object.fromEntries(Object.entries(H.players).map(([id, p]) =>
+    [id, { name: p.name, score: H.scores[id] ?? p.score, look: p.look, online: p.online, joinedAt: p.joinedAt }]));
+}
+const raceNow = () => R && R.h === H && !R.race.destroyed ? R.race : null;
+function placeRace(where) {   // swap #race-slot for the race; "track" (rounds, holds #board) or "lobby"
+  const slot = document.getElementById("race-slot"); if (!slot) return;
+  const total = H.songs?.length || H.count;
+  if (!raceNow() || R.total !== total) {
+    R?.race.destroy();
+    const box = document.createElement("div");
+    R = { h: H, total, box, race: NDRace.create(box, { total }) };
+  }
+  R.box.className = "race-box " + where;
+  if (where === "track") R.box.id = "board"; else R.box.removeAttribute("id");
+  slot.replaceWith(R.box);
+  raceSync();
+}
+function raceSync() {
+  const r = raceNow(); if (!r) return;
+  R.box.style.setProperty("--n", Math.max(1, Object.keys(H.players).length));
+  r.update(racePlayers());
+}
 function feedHtml() {
   const s = H.ref?.state.song;
   return H.feed.filter(f => f.song === s).slice(0, 5).map((f, i) =>
@@ -195,10 +235,12 @@ function lobby() {
     <div class="stage-col"><p class="kicker">Party mode</p><h1>${esc(H.name)}</h1>
       <p id="loadmsg" class="sub">${loadMsg()}</p>
       <ul id="board" class="chips">${board()}</ul>
+      <div id="race-slot"></div>
       <div class="row"><button id="begin" class="btn big" disabled>Start game</button><a href="./" class="btn ghost">Leave</a></div>
       <p class="sub small">Starting also wakes up the sound, so tap it on the device that's playing to the TV.</p>
     </div>${joinBox(true)}</section>`);
   document.getElementById("begin").addEventListener("click", begin);
+  placeRace("lobby");
   drawQr(); live();
 }
 
@@ -214,9 +256,9 @@ function round() {
       <div class="row center">
         ${last ? `<button id="reveal" class="btn">Reveal</button>` : `<button id="skip" class="btn ghost">Skip +${ND.STAGES[s.stage + 1] - sec}s</button>`}
       </div>
-      <ul id="feed" class="feed">${feedHtml()}</ul>
     </div>
-    <div class="side">${joinBox(false)}<h3>Scores</h3><ol id="board" class="board">${board()}</ol></div></section>`, s.stage === 0);
+    <div class="side">${joinBox(false)}<ul id="feed" class="feed">${feedHtml()}</ul></div></section><div id="race-slot"></div>`, s.stage === 0);
+  placeRace("track");
   document.getElementById("play").addEventListener("click", () => { ND.initAudio(); K.stayAwake(); ND.playClip(sec, 0, song().url); });
   document.getElementById("skip")?.addEventListener("click", wake(skip));
   document.getElementById("reveal")?.addEventListener("click", () => { ND.initAudio(); reveal(); ND.playClip(Infinity, 0, song().url); });
@@ -234,7 +276,8 @@ function answer() {
       <div class="row center"><button id="pause" class="btn ghost">Pause</button>
         <button id="next" class="btn">${s.song < H.songs.length - 1 ? "Next song" : "Final scores"}</button></div>
     </div>
-    <div class="side">${joinBox(false)}<h3>Scores</h3><ol id="board" class="board">${board()}</ol></div></section>`);
+    <div class="side">${joinBox(false)}</div></section><div id="race-slot"></div>`);
+  placeRace("track");
   const p = document.getElementById("pause");
   p.addEventListener("click", () => {
     if (p.textContent === "Pause") { ND.stop(); p.textContent = "Play"; } else { ND.initAudio(); ND.playClip(Infinity, 0, t.url); p.textContent = "Pause"; }
@@ -245,20 +288,32 @@ function answer() {
 
 function podium() {
   ND.stop();
+  const me = H, r = raceNow();
+  if (r && R.box.isConnected && !me.flying) {   // everyone flies past the flag first
+    me.flying = true; raceSync();
+    return r.finish().then(() => { if (H === me && me.flying && H.ref?.state.phase === "podium") podium(); });
+  }
+  me.flying = false; r?.destroy();
   const rows = standings(Object.fromEntries(Object.entries(H.players).map(([id, p]) => [id, { ...p, score: H.scores[id] ?? p.score }])));
   const top = [rows.find(r => r.place === 2) || rows[1], rows[0], rows.find(r => r.place === 3) || rows[2]];
   ND.view(`<section class="panel center podium-wrap"><p class="kicker">${esc(H.name)}</p><h1>Final scores</h1>
-    <div class="podium">${top.map((r, i) => r ? `<div class="step s${[2, 1, 3][i]}"><b>${esc(r.name)}</b><span>${r.score}</span><i>${K.ord(r.place)}</i>
+    <div class="podium">${top.map((r, i) => r ? `<div class="step s${[2, 1, 3][i]}" data-pid="${esc(r.pid)}"><b>${esc(r.name)}</b><span>${r.score}</span><i>${K.ord(r.place)}</i>
       ${[2, 1, 3][i] === 1 ? Array.from({ length: 10 }, (_, j) => `<em class="spark" style="--a:${j * 36}deg;--d:${(j % 3) * 60}ms"></em>`).join("") : ""}</div>` : `<div class="step empty"></div>`).join("")}</div>
     <ol class="board final">${rows.map(r => `<li><span>${r.place}</span><b>${esc(r.name)}</b><i>${r.score}</i></li>`).join("")}</ol>
     <div class="row center"><a href="./" class="btn">New game</a></div></section>`);
+  document.querySelectorAll(".podium .step[data-pid]").forEach(st => {
+    const pid = st.dataset.pid, cv = NDSprites.riderCanvas(lookOf(pid, H.players[pid]?.look), { scale: st.classList.contains("s1") ? 4 : 3 });
+    cv.classList.add("podium-rider"); st.prepend(cv);
+  });
+  window.NDJuice.jingle("fanfare");
 }
 
 // Update the live parts (scores, feed, loading) without redrawing the screen.
 function live(fresh) {
   if (!H) return;
   H.freshFeed = !!fresh;
-  const b = document.getElementById("board"); if (b) b.innerHTML = board();
+  const b = document.getElementById("board"); if (b?.classList.contains("chips")) b.innerHTML = board();
+  raceSync();
   const f = document.getElementById("feed"); if (f) f.innerHTML = feedHtml();
   const l = document.getElementById("loadmsg"); if (l) l.textContent = loadMsg();
   const go = document.getElementById("begin");

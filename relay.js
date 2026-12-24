@@ -78,6 +78,9 @@ function createRelay(cfg) {
       return ref.set(true);
     },
     stopOnline(code, pid) { this._offOnline?.(); this._offOnline = null; return R(code, `players/${pid}/online`).onDisconnect().cancel().catch(() => {}); },
+    // The rider: written by the player's phone, or by the host when it moves a duplicate instrument.
+    setLook: (code, pid, look) => R(code, `players/${pid}/look`).set(
+      Object.fromEntries(["skin", "hair", "hairColor", "outfit", "outfitColor", "acc", "inst"].map(k => [k, look[k]]))),
     guess: (code, song, pid, text) => R(code, `guesses/${song}`).push({ pid, text: String(text).slice(0, 80), at: SV })
   };
 }

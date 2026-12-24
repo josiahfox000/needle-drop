@@ -63,6 +63,19 @@ function standings(players) {
   return rows;
 }
 
-const api = { createReferee, restoreReferee, resolveClaim, standings };
+// One rider per instrument: `wanted` if no earlier joiner rides it, else the lowest one nobody else rides.
+// With every instrument taken (more than 10 players) duplicates are fine: keep `wanted`.
+function assignInstrument(players, pid, wanted) {
+  const all = Object.entries(players || {}).filter(([id]) => id !== pid);
+  const me = players?.[pid] || {}, at = p => p.joinedAt || 0;
+  const rides = p => Number.isInteger(p?.look?.inst) ? p.look.inst : null;
+  const earlier = ([id, p]) => at(p) < at(me) || (at(p) === at(me) && id < pid);
+  if (!all.some(e => earlier(e) && rides(e[1]) === wanted)) return wanted;
+  const used = new Set(all.map(([, p]) => rides(p)));
+  for (let i = 0; i < 10; i++) if (!used.has(i)) return i;
+  return wanted;
+}
+
+const api = { createReferee, restoreReferee, resolveClaim, standings, assignInstrument };
 if (typeof module !== "undefined" && module.exports) module.exports = api; else root.NDReferee = api;
 })(typeof window !== "undefined" ? window : globalThis);

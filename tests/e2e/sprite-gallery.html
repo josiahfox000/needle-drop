@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Dev page: every sprite part and instrument, all 4 frames. Open directly or via a static server. -->
+<html lang="en"><head><meta charset="utf-8"><title>Needle Drop sprite gallery</title>
+<style>
+  body { background: #0e0e14; color: #cfc8e6; font: 13px/1.3 system-ui, sans-serif; margin: 16px; }
+  h2 { font-size: 14px; margin: 18px 0 6px; color: #ffd23f; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; }
+  figure { margin: 0; text-align: center; }
+  figcaption { font-size: 11px; opacity: .75; }
+  canvas { image-rendering: pixelated; display: block; }
+  .anim canvas { outline: 1px dashed #2a2838; }
+</style></head>
+<body>
+<h1 style="font-size:16px">Needle Drop riders</h1>
+<div id="out"></div>
+<script src="../../sprites.js"></script>
+<script>
+const S = window.NDSprites, out = document.getElementById("out");
+const params = new URLSearchParams(location.search), scale = Number(params.get("scale")) || 4, only = params.get("only");
+const base = { skin: 1, hair: 0, hairColor: 1, outfit: 0, outfitColor: 5, acc: 0, inst: 0 };
+function section(title, items) {
+  if (only && !title.toLowerCase().startsWith(only)) return;
+  const h = document.createElement("h2"); h.textContent = title; out.appendChild(h);
+  const row = document.createElement("div"); row.className = "row"; out.appendChild(row);
+  for (const [label, look, frame] of items) {
+    const fig = document.createElement("figure");
+    fig.appendChild(S.riderCanvas({ ...base, ...look }, { frame: frame || 0, scale }));
+    const cap = document.createElement("figcaption"); cap.textContent = label; fig.appendChild(cap);
+    row.appendChild(fig);
+  }
+}
+section("Instruments", S.INSTRUMENTS.map(i => [i.name, { inst: i.id, hair: i.id % 6, hairColor: i.id % 8, outfit: i.id % 4, outfitColor: (i.id * 3) % 8, acc: i.id % 6, skin: i.id % 6 }]));
+section("Frames (every instrument x 4 frames)", S.INSTRUMENTS.flatMap(i => [0, 1, 2, 3].map(f => [`${i.name} f${f}`, { inst: i.id, hair: (i.id + 2) % 6, hairColor: (i.id + 3) % 8 }, f])));
+S.PARTS.hair.forEach((h, hi) => section(`Hair: ${h}`, S.PARTS.hairColor.map((c, ci) => [c, { hair: hi, hairColor: ci, inst: (hi + ci) % 10 }])));
+section("Skin", S.PARTS.skin.map((n, i) => [n, { skin: i, hair: i, hairColor: (i * 3) % 8 }]));
+section("Outfits", S.PARTS.outfit.flatMap((n, i) => [0, 5].map(c => [`${n}`, { outfit: i, outfitColor: (c + i * 3) % 8 }])));
+section("Outfit colors", S.PARTS.outfitColor.map((n, i) => [n, { outfitColor: i, outfit: i % 4 }]));
+section("Accessories", S.PARTS.acc.flatMap((n, i) => [0, 3].map(h => [n, { acc: i, hair: (h + i) % 6, hairColor: (i + h) % 8 }])));
+section("Random", Array.from({ length: 20 }, (_, i) => ["#" + i, S.randomLook("p" + i)]));
+const live = document.createElement("div"); live.className = "row anim";
+out.appendChild(Object.assign(document.createElement("h2"), { textContent: "Animated" })); out.appendChild(live);
+const lives = S.INSTRUMENTS.map(i => { const c = document.createElement("canvas"); live.appendChild(c); return [c, S.randomLook("live" + i.id), i.id]; });
+let t = 0; setInterval(() => { t++; lives.forEach(([c, l, id]) => S.drawRider(c, { ...l, inst: id }, { frame: t % 4, scale })); }, 160);
+lives.forEach(([c, l, id]) => S.drawRider(c, { ...l, inst: id }, { frame: 0, scale }));
+</script>
+</body></html>

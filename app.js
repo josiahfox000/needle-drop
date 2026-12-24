@@ -299,7 +299,8 @@ async function playClip(sec, delay = 0, url = currentUrl()) {   // delay: second
     src.onended = () => { if (my === playId) spinning(false); };
     const when = ctx.currentTime + delay;
     full ? src.start(when, 0) : src.start(when, 0, Math.min(sec, buf.duration));
-    spinning(true); showMode(); if (!full) head(sec);
+    spinning(true); showMode();
+    if (!full) delay ? safety = setTimeout(() => { if (my === playId) head(sec); }, delay * 1000) : head(sec);
     return;
   }
   audioMode = "basic"; showMode();
@@ -351,7 +352,7 @@ async function startGame(code) {
   const songs = g.i.map(id => byId[id]).filter(Boolean);
   if (!songs.length) return home("None of this game's songs are available right now.");
   const past = store.get("nd_res_" + code);
-  G = { code, name: g.n || "Mixtape", songs, idx: 0, stage: 0, tries: [], results: [] };
+  G = { code, name: g.n || "Mixtape", songs, idx: 0, stage: 0, tries: [], results: [], streak: 0 };
   view(`<section class="panel center start">
     <div class="spin-wrap big">${RECORD}</div>
     <h1>${esc(G.name)}</h1>
@@ -413,20 +414,26 @@ function drawRound(shake = false) {
     if (isMatch(v, G.songs[G.idx].trackName)) reveal(POINTS[G.stage]); else miss(v);
   });
 }
+// Juice (juice.js) is a bonus: never let it break the game.
+const juice = (fn, ...a) => { try { window.NDJuice?.[fn]?.(...a); } catch {} };
 function miss(guess) {
   stop();
   G.tries.push(guess || "skipped");
   if (G.stage >= STAGES.length - 1) return reveal(0);
+  if (guess) juice("jingle", "bonk");
   G.stage++; drawRound(!!guess);
-  playClip(STAGES[G.stage]);
+  playClip(STAGES[G.stage], guess ? 0.2 : 0);   // let the bonk finish before the next clip
 }
 function reveal(pts) {
   stop();
-  const s = G.songs[G.idx];
+  const s = G.songs[G.idx], before = G.results.reduce((a, r) => a + r.pts, 0);
   G.results.push({ pts, stage: pts ? G.stage : -1 });
+  G.streak = pts ? (G.streak || 0) + 1 : 0;   // songs right in a row; a miss or give-up resets it
   const art = (s.artworkUrl100 || "").replace("100x100", "400x400");
   view(`<section class="panel center reveal ${pts ? "win" : "lose"}">
     <p class="verdict">${pts ? `+${pts} points` : "Missed it"}</p>
+    ${pts ? `<p class="tally">Total <b id="tally">${calm ? before + pts : before}</b></p>` : ""}
+    ${G.streak >= 2 ? `<p class="streak">🔥 ${G.streak} in a row</p>` : ""}
     <div class="art-wrap">${pts ? `<span class="ring"></span>${Array.from({ length: 10 }, (_, i) => `<span class="spark" style="--a:${i * 36}deg;--d:${(i % 3) * 60}ms"></span>`).join("")}` : ""}
       ${art ? `<img class="art" src="${esc(art)}" alt="">` : `<div class="art-ph">${RECORD}</div>`}</div>
     <h2>${esc(s.trackName)}</h2><p class="sub">${esc(s.artistName)}</p>
@@ -441,7 +448,13 @@ function reveal(pts) {
     else { playClip(Infinity); hear.textContent = "Pause"; }
   });
   // play the song on repeat until Next. Start it during the tap itself, since iPhones block sound started later.
-  if (pts) chime();
+  if (pts) {   // the star-grab moment: jingle (higher for faster), flash, notes out of the album art, total rolls up
+    window.NDJuice ? juice("jingle", "win", { pitch: 1 + pts / 200 }) : chime();
+    juice("flash");
+    juice("rollNumber", document.getElementById("tally"), before, before + pts, 900);
+    const wrap = app.querySelector(".art-wrap");
+    setTimeout(() => wrap.isConnected && juice("notes", wrap, { count: 18 }), 120);
+  }
   playClip(Infinity, pts ? 0.5 : 0);
   document.getElementById("next").addEventListener("click", () => {
     stop();
@@ -500,7 +513,7 @@ async function route() {
 }
 // Shared with Party mode (party-host.js, party-player.js)
 const ND = window.ND = { CFG, STAGES, POINTS, MAXS, REDIRECT, esc, store, sleep, shuffle, RECORD, view, copy, isMatch,
-  findClips, pickPlaylist, pasteView, spotifyLogin, token, initAudio, playClip, stop, chime, home, audioMode: () => audioMode, party: window.ND?.party };
+  findClips, pickPlaylist, pasteView, spotifyLogin, token, initAudio, audioCtx: () => ctx, playClip, stop, chime, home, audioMode: () => audioMode, party: window.ND?.party };
 addEventListener("hashchange", route);
 addEventListener("DOMContentLoaded", route);
 }

@@ -18,9 +18,10 @@ export async function setup() {
   const srv = await serve({ "/config.js": config });
   const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const errors = [];
-  // Each new context = its own phone (own sign-in + storage). Pass a context to open another tab on the same device.
+  // Each new context = its own phone (own sign-in + storage). Pass a context to open another tab on the same device,
+  // or plain context options (e.g. a viewport or a device to emulate) for a new phone set up that way.
   async function page(ctx) {
-    if (!ctx) { ctx = await browser.newContext(); await routes(ctx); }
+    if (!ctx?.newPage) { ctx = await browser.newContext(ctx || {}); await routes(ctx); }
     const p = await ctx.newPage();
     p.on("pageerror", e => errors.push(e.message));
     return p;
@@ -50,10 +51,17 @@ export async function hostToLobby(p, url, count = 10) {
   return (await p.textContent("#roomcode")).trim();
 }
 
-export async function joinAs(page, url, code, name) {
+// Phone: type a name, then finish the rider picker if it shows (a seat that already has a rider skips it).
+// pick(page) runs on the picker before "Let's ride".
+export async function joinAs(page, url, code, name, { pick } = {}) {
   await page.goto(`${url}#join=${code}`);
   await page.fill("#nick", name);
   await page.click("#joinbtn");
+  const got = await page.waitForSelector("#ready, .pad, .note", { timeout: 15000 }).catch(() => null);
+  if (got && (await got.getAttribute("id")) === "ready") {
+    if (pick) await pick(page);
+    await page.click("#ready");
+  }
 }
 // The host keeps the answers; tests read them from its saved party.
 export const answer = (host, code) => host.evaluate(c => {
