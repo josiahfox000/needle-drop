@@ -63,7 +63,7 @@ async function createParty(name, songs, count) {
 
 async function loadSongs() {
   const me = H;
-  const tracks = await ND.findClips(me.pending, me.count, n => { if (H !== me) return false; me.found = n; live(); });
+  const tracks = await ND.findClips(me.pending, me.count, n => { if (H !== me) return false; me.found = n; live(); }, me.name);
   if (!tracks || H !== me) return;
   if (tracks.length < 3) { me.loadError = "Couldn't find enough of those songs on Apple. Start a new party with another playlist."; return live(); }
   me.songs = tracks.map(t => ({ title: t.trackName, artist: t.artistName, url: t.previewUrl, art: (t.artworkUrl100 || "").replace("100x100", "400x400"), link: t.trackViewUrl }));

@@ -206,13 +206,16 @@ function pasteView(next = build) {
 function alertIn(t) { let n = app.querySelector(".note"); if (!n) { n = document.createElement("p"); n.className = "note"; app.querySelector(".panel").prepend(n); } n.textContent = t; }
 
 // Look songs up on Apple, a few a minute. onProgress(foundCount) may return false to stop early.
-async function findClips(songs, n, onProgress = () => {}) {
-  const pool = shuffle(songs).slice(0, n + 8), found = [], seen = new Set();
+// list = playlist name: songs this device already used from it go to the back of the line.
+async function findClips(songs, n, onProgress = () => {}, list = "") {
+  const { songKey, order, remember } = window.NDPlayed, history = store.get("nd_played") || {};
+  const pool = order(songs, history[list.toLowerCase().replace(/\s+/g, " ").trim()]).slice(0, n + 8), found = [], seen = new Set(), used = [];
   for (let i = 0; i < pool.length && found.length < n; i++) {
     if (i) await sleep(3100);
-    try { const r = await findSong(pool[i]); if (r && !seen.has(r.trackId)) { seen.add(r.trackId); found.push(r); } } catch {}
+    try { const r = await findSong(pool[i]); if (r && !seen.has(r.trackId)) { seen.add(r.trackId); found.push(r); used.push(songKey(pool[i])); } } catch {}
     if (onProgress(found.length) === false) return null;
   }
+  if (list && found.length) store.set("nd_played", remember(history, list, used, songs.length));
   return found;
 }
 async function build(name, songs) {
@@ -223,7 +226,7 @@ async function build(name, songs) {
     const pb = document.getElementById("pb"); if (!pb) return false;   // they left this screen
     pb.style.width = (count / N * 100) + "%";
     document.getElementById("pt").textContent = `${count} of ${N}`;
-  });
+  }, name);
   if (!tracks) return;
   const found = tracks.map(t => t.trackId);
   if (found.length < 3) return home("Couldn't find enough of those songs on Apple. Try another playlist.");
